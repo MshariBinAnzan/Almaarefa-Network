@@ -66,7 +66,7 @@ Where minor differences existed between Section 5 examples and Section 6 TypeScr
 
 ### 3.1 Migration Structure
 The database schema is managed through sequential SQL migrations in `backend/database/migrations/`:
-1. **[001_base_schema.sql](../database/migrations/001_base_schema.sql):** The exact base schema from root `schema.sql` (13 core tables: `departments`, `courses`, `users`, `profiles`, `student_verification_requests`, `class_group`, `class_group_members`, `club_creation_requests`, `clubs`, `club_members`, `club_join_requests`, `posts`, `post_reports`, `post_moderation_actions`, `admin_audit_logs`).
+1. **[001_base_schema.sql](../database/migrations/001_base_schema.sql):** The exact base schema from root `schema.sql` (15 core tables: `departments`, `courses`, `users`, `profiles`, `student_verification_requests`, `class_group`, `class_group_members`, `club_creation_requests`, `clubs`, `club_members`, `club_join_requests`, `posts`, `post_reports`, `post_moderation_actions`, `admin_audit_logs`).
 2. **[002_complete_platform_schema.sql](../database/migrations/002_complete_platform_schema.sql):** Non-destructive `ALTER TABLE` and `CREATE TABLE IF NOT EXISTS` extensions required to fulfill all functional requirements:
    - `users.password_hash` and `refresh_tokens` table for authentication & token revocation.
    - `profiles.academic_year` for student academic year tracking.

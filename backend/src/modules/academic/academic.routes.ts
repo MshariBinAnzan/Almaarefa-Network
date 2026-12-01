@@ -281,7 +281,17 @@ classGroupsRouter.get(
       }
 
       if (academicYearRaw !== undefined && academicYearRaw !== '') {
-        params.push(Number(academicYearRaw));
+        const parsedYear = Number(academicYearRaw);
+        if (
+          !Number.isInteger(parsedYear) ||
+          parsedYear < 2000 ||
+          parsedYear > 2100
+        ) {
+          throw new ValidationError('Invalid academicYear parameter.', [
+            { field: 'academicYear', issue: 'Must be a valid integer year' },
+          ]);
+        }
+        params.push(parsedYear);
         conditions.push(`cg.academic_year = $${params.length}`);
       }
 
@@ -528,21 +538,27 @@ classGroupsRouter.post(
         throw new ConflictError('Cannot join an archived class group.');
       }
 
-      const existing = await db.query<{ membership_id: string }>(
-        `SELECT membership_id
+      const existing = await db.query<{
+        membership_id: string;
+        member_role: string;
+        joined_at: Date | string;
+      }>(
+        `SELECT membership_id, member_role, joined_at
          FROM class_group_members
          WHERE group_id = $1 AND user_id = $2`,
         [groupId, userId]
       );
 
       if (existing.rowCount > 0) {
+        const ex = existing.rows[0];
         return sendSuccess(
           res,
           {
-            membershipId: existing.rows[0].membership_id,
+            membershipId: ex.membership_id,
             groupId,
             userId,
-            memberRole: 'MEMBER',
+            memberRole: ex.member_role,
+            joinedAt: new Date(ex.joined_at).toISOString(),
           },
           200,
           'Successfully joined class group.'

@@ -116,5 +116,5 @@ When `npm run db:seed` (or `npm run dev` with `AUTO_SEED=true`) runs, the databa
 | **Week 4: Feeds & Discussions** | Posts CRUD (`general`, `class_group`, `club` feeds + In-Course Search), Comments (`GET/POST/DELETE`), Reactions (`LIKE` toggle), Attachments | ✅ Completed & Tested |
 | **Week 5: Clubs & Events Calendar** | Club directory, Club creation proposals, Join requests & leader approval, Club feedback, Campus Event publishing, Calendar filtering, Event RSVP | ✅ Completed & Tested |
 | **Week 6: Moderation & Admin** | One-click reporting (`POST /reports`), Admin report queue, Moderation actions (`DELETE_POST`, `DISMISS_REPORT`, `suspendUser`), Verification & Club approvals, Audit logs | ✅ Completed & Tested |
-| **Week 7: Polish & Security** | Helmet security headers, Rate limiting, Input validation (Zod), Smart notifications & preferences, 33 automated integration tests | ✅ Completed & Tested |
+| **Week 7: Polish & Security** | Helmet security headers, Rate limiting, Input validation (Zod), Smart notifications & preferences, 41 automated integration tests | ✅ Completed & Tested |
 

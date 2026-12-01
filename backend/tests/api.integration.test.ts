@@ -1,10 +1,16 @@
 import { beforeAll, afterAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
 import { app } from '../src/app.js';
 import { db } from '../src/config/db.js';
+import { env } from '../src/config/env.js';
 import { seedDatabase, SEED_IDS } from '../src/database/seed.js';
 
 describe('Almaarefa Network Backend API — Complete Integration Test Suite', () => {
+  let tempUploadDir = '';
+  let originalUploadDir = '';
   let studentAccessToken = '';
   let studentRefreshToken = '';
   let registeredUserId = '';
@@ -20,15 +26,23 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
   let createdPostId = '';
   let createdCommentId = '';
   let createdReportId = '';
+  let uploadedVerificationUrl = '';
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
+    originalUploadDir = env.uploadStorageDir;
+    tempUploadDir = fs.mkdtempSync(path.join(os.tmpdir(), 'almaarefa-uploads-'));
+    env.uploadStorageDir = tempUploadDir;
     await db.resetForTests();
     await seedDatabase();
   });
 
   afterAll(async () => {
     await db.close();
+    env.uploadStorageDir = originalUploadDir;
+    if (tempUploadDir && fs.existsSync(tempUploadDir)) {
+      fs.rmSync(tempUploadDir, { recursive: true, force: true });
+    }
   });
 
   // ==========================================================================
@@ -726,13 +740,23 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       expect(ticketRes.body.data.publicUrl).toContain('/uploads/verification/');
 
       const uploadId = ticketRes.body.data.uploadId;
+      const signedPutUrl = new URL(ticketRes.body.data.uploadUrl);
+      uploadedVerificationUrl = new URL(ticketRes.body.data.publicUrl).pathname;
+
       const putRes = await request(app)
-        .put(`/api/v1/uploads/put/${uploadId}`)
+        .put(`${signedPutUrl.pathname}${signedPutUrl.search}`)
         .set('Content-Type', 'image/jpeg')
         .send(Buffer.from('fake-jpeg-binary-content'));
 
       expect(putRes.status).toBe(200);
       expect(putRes.body.data.sizeBytes).toBeGreaterThan(0);
+
+      // Reusing the same uploadId is blocked (409)
+      const dupPutRes = await request(app)
+        .put(`${signedPutUrl.pathname}${signedPutUrl.search}`)
+        .set('Content-Type', 'image/jpeg')
+        .send(Buffer.from('overwrite-attempt'));
+      expect(dupPutRes.status).toBe(409);
     });
 
     it('Retrieves student notifications and updates notification preferences', async () => {
@@ -861,6 +885,189 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         .send({ refreshToken: freshRefresh });
       expect(refreshAfterLogout.status).toBe(401);
       expect(refreshAfterLogout.body.error.code).toBe('INVALID_REFRESH_TOKEN');
+    });
+  });
+
+  // ==========================================================================
+  // 10. AUDIT SECURITY & CORRECTNESS FIXES
+  // ==========================================================================
+  describe('10. Audit Security & Correctness Fixes', () => {
+    it('GET /api/v1 returns 200 service status instead of 404', async () => {
+      const res = await request(app).get('/api/v1');
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(res.body.data.status).toBe('running');
+    });
+
+    it('Protects verification documents behind auth and ownership/ADMIN checks', async () => {
+      const staticBlock = await request(app).get(
+        '/uploads/verification/anything.jpg'
+      );
+      expect(staticBlock.status).toBe(403);
+
+      const unauthGet = await request(app).get(uploadedVerificationUrl);
+      expect(unauthGet.status).toBe(401);
+
+      const otherStudentGet = await request(app)
+        .get(uploadedVerificationUrl)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(otherStudentGet.status).toBe(403);
+
+      const ownerGet = await request(app)
+        .get(uploadedVerificationUrl)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(ownerGet.status).toBe(200);
+
+      const adminGet = await request(app)
+        .get(uploadedVerificationUrl)
+        .set('Authorization', `Bearer ${adminAccessToken}`);
+      expect(adminGet.status).toBe(200);
+    });
+
+    it('Rejects presigned PUT with missing signature (401) or mismatched Content-Type (422)', async () => {
+      const ticketRes = await request(app)
+        .post('/api/v1/uploads/presigned-url')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          fileName: 'notes.pdf',
+          fileType: 'application/pdf',
+          category: 'attachment',
+          sizeBytes: 1024,
+        });
+      expect(ticketRes.status).toBe(201);
+
+      const signedPut = new URL(ticketRes.body.data.uploadUrl);
+
+      const unsignedRes = await request(app)
+        .put(signedPut.pathname)
+        .set('Content-Type', 'application/pdf')
+        .send(Buffer.from('%PDF-1.4 test'));
+      expect(unsignedRes.status).toBe(401);
+
+      const wrongMimeRes = await request(app)
+        .put(`${signedPut.pathname}${signedPut.search}`)
+        .set('Content-Type', 'image/png')
+        .send(Buffer.from('not-a-pdf'));
+      expect(wrongMimeRes.status).toBe(422);
+    });
+
+    it('Enforces general feed visibility and post group/club membership checks', async () => {
+      const generalFeed = await request(app)
+        .get('/api/v1/posts?feedType=general')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(generalFeed.status).toBe(200);
+      const leakedPrivate = generalFeed.body.data.some(
+        (p: any) => p.classGroupId !== null || p.clubId !== null
+      );
+      expect(leakedPrivate).toBe(false);
+
+      // Student is not a member of CS401 class group
+      const nonMemberPost = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          postType: 'ACADEMIC',
+          classGroupId: SEED_IDS.classGroupCs401,
+          content: 'Trying to post without joining group',
+        });
+      expect(nonMemberPost.status).toBe(403);
+
+      // Cannot set both clubId and classGroupId
+      const bothTargets = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          postType: 'ACADEMIC',
+          clubId: SEED_IDS.clubAi,
+          classGroupId: SEED_IDS.classGroupCs312,
+          content: 'Conflicting targets',
+        });
+      expect(bothTargets.status).toBe(422);
+    });
+
+    it('Validates moderation reportId matching and blocks admin self-suspension/self-deletion', async () => {
+      const mismatchedAction = await request(app)
+        .post('/api/v1/admin/moderation/action')
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({
+          reportId: createdReportId,
+          postId: createdPostId,
+          actionType: 'DISMISS_REPORT',
+          reason: 'Mismatched report check',
+        });
+      expect(mismatchedAction.status).toBe(422);
+
+      const selfSuspend = await request(app)
+        .patch(`/api/v1/admin/users/${SEED_IDS.userAdmin}/status`)
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({ isActive: false });
+      expect(selfSuspend.status).toBe(409);
+
+      const selfDelete = await request(app)
+        .delete(`/api/v1/admin/users/${SEED_IDS.userAdmin}`)
+        .set('Authorization', `Bearer ${adminAccessToken}`);
+      expect(selfDelete.status).toBe(409);
+    });
+
+    it('Returns 422 on invalid academicYear and 404 on unknown event/club sub-resources', async () => {
+      const badYear = await request(app)
+        .get('/api/v1/class-groups?academicYear=abc')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(badYear.status).toBe(422);
+
+      const unknownRsvpDel = await request(app)
+        .delete('/api/v1/events/00000000-0000-4000-8000-000000000999/rsvp')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(unknownRsvpDel.status).toBe(404);
+
+      const unknownClubReqs = await request(app)
+        .get('/api/v1/clubs/00000000-0000-4000-8000-000000000999/join-requests')
+        .set('Authorization', `Bearer ${adminAccessToken}`);
+      expect(unknownClubReqs.status).toBe(404);
+    });
+
+    it('Rotates local refresh tokens and supports logout with refreshToken alone', async () => {
+      const loginRes = await request(app).post('/api/v1/auth/login').send({
+        universityEmail: 'student@mcst.edu.sa',
+        password: 'StrongPassword123!',
+      });
+      expect(loginRes.status).toBe(200);
+      const oldRefresh = loginRes.body.data.refreshToken;
+
+      const rotateRes = await request(app)
+        .post('/api/v1/auth/refresh-token')
+        .send({ refreshToken: oldRefresh });
+      expect(rotateRes.status).toBe(200);
+      const newRefresh = rotateRes.body.data.refreshToken;
+      expect(newRefresh).toBeTruthy();
+      expect(newRefresh).not.toBe(oldRefresh);
+
+      // Old refresh token is now revoked
+      const reuseOldRes = await request(app)
+        .post('/api/v1/auth/refresh-token')
+        .send({ refreshToken: oldRefresh });
+      expect(reuseOldRes.status).toBe(401);
+
+      // Logout works without Authorization header when refreshToken is provided
+      const logoutNoHeader = await request(app)
+        .post('/api/v1/auth/logout')
+        .send({ refreshToken: newRefresh });
+      expect(logoutNoHeader.status).toBe(200);
+
+      const afterLogoutRefresh = await request(app)
+        .post('/api/v1/auth/refresh-token')
+        .send({ refreshToken: newRefresh });
+      expect(afterLogoutRefresh.status).toBe(401);
+    });
+
+    it('Prevents sole active club leader from leaving their club with 409 Conflict', async () => {
+      const res = await request(app)
+        .delete(`/api/v1/clubs/${SEED_IDS.clubAi}/leave`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`);
+
+      expect(res.status).toBe(409);
+      expect(res.body.success).toBe(false);
+      expect(res.body.error.code).toBe('CONFLICT');
     });
   });
 });

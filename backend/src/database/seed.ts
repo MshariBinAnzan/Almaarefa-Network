@@ -2,7 +2,12 @@ import bcrypt from 'bcryptjs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { db } from '../config/db.js';
+import {
+  getSupabaseAdminClient,
+  isSupabaseAuthEnabled,
+} from '../config/supabase.js';
 import { notificationsService } from '../modules/notifications/notifications.service.js';
+import { UserRole } from '../../../shared/types/index.js';
 
 export const SEED_IDS = {
   deptCs: '4a7b53e8-5d22-4e08-9df5-bc65476d05ea',
@@ -16,7 +21,7 @@ export const SEED_IDS = {
   classGroupCs401: '873a144b-e79b-4ec4-b0ea-17406c3e6ad3',
   userAdmin: '10000000-0000-4000-8000-000000000001',
   userLeader: '10000000-0000-4000-8000-000000000002',
-  userSarah: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
+  userSarah: '10000000-0000-4000-8000-000000000003',
   userDemoStudent: '10000000-0000-4000-8000-000000000004',
   clubAi: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
   clubCyber: 'a12efc5e-4c8e-4cbe-8cee-3c1e8c4edc7e',
@@ -24,21 +29,158 @@ export const SEED_IDS = {
   postAcademicCs312: 'd2a0d922-1264-42b7-a3cf-73fc34dcbeea',
 };
 
+interface DemoUserSeed {
+  key: 'admin' | 'leader' | 'sarah' | 'student';
+  fallbackId: string;
+  email: string;
+  password: string;
+  role: UserRole;
+  fullName: string;
+  username: string;
+  studentId: string;
+}
+
+const DEMO_USERS: DemoUserSeed[] = [
+  {
+    key: 'admin',
+    fallbackId: SEED_IDS.userAdmin,
+    email: 'admin@mcst.edu.sa',
+    password: 'AdminPassword123!',
+    role: 'ADMIN',
+    fullName: 'Campus System Administrator',
+    username: 'admin_mcst',
+    studentId: 'ADMIN-001',
+  },
+  {
+    key: 'leader',
+    fallbackId: SEED_IDS.userLeader,
+    email: 'leader@mcst.edu.sa',
+    password: 'LeaderPassword123!',
+    role: 'CLUB_LEADER',
+    fullName: 'Faisal Al-Otaibi',
+    username: 'faisal_ai',
+    studentId: '202010111',
+  },
+  {
+    key: 'sarah',
+    fallbackId: SEED_IDS.userSarah,
+    email: 'sarah@mcst.edu.sa',
+    password: 'StrongPassword123!',
+    role: 'STUDENT',
+    fullName: 'Sarah Al-Ghamdi',
+    username: 'sarah_g',
+    studentId: '202110555',
+  },
+  {
+    key: 'student',
+    fallbackId: SEED_IDS.userDemoStudent,
+    email: 'student@mcst.edu.sa',
+    password: 'StrongPassword123!',
+    role: 'STUDENT',
+    fullName: 'Mohammed Al-Qahtani',
+    username: 'mohammed_cs',
+    studentId: '202210888',
+  },
+];
+
+async function resolveSupabaseSeedUserIds(): Promise<Record<DemoUserSeed['key'], string>> {
+  const admin = getSupabaseAdminClient();
+  if (!admin) {
+    throw new Error(
+      'SUPABASE_SECRET_KEY is required in backend/.env to seed demo accounts into Supabase Auth.'
+    );
+  }
+
+  const { data: listData, error: listErr } = await admin.auth.admin.listUsers({
+    perPage: 1000,
+  });
+  if (listErr) {
+    throw new Error(`Failed to list Supabase Auth users: ${listErr.message}`);
+  }
+
+  const byEmail = new Map<string, string>();
+  for (const u of listData.users ?? []) {
+    if (u.email) {
+      byEmail.set(u.email.toLowerCase(), u.id);
+    }
+  }
+
+  const resolved: Record<string, string> = {};
+  for (const demo of DEMO_USERS) {
+    const existingId = byEmail.get(demo.email.toLowerCase());
+    if (existingId) {
+      resolved[demo.key] = existingId;
+      continue;
+    }
+
+    const { data: created, error: createErr } =
+      await admin.auth.admin.createUser({
+        email: demo.email,
+        password: demo.password,
+        email_confirm: true,
+        user_metadata: {
+          full_name: demo.fullName,
+          username: demo.username,
+          student_id: demo.studentId,
+        },
+        app_metadata: {
+          role: demo.role,
+        },
+      });
+
+    if (createErr || !created.user) {
+      throw new Error(
+        `Failed to create Supabase Auth seed user ${demo.email}: ${createErr?.message || 'Unknown error'}`
+      );
+    }
+    resolved[demo.key] = created.user.id;
+  }
+
+  return resolved as Record<DemoUserSeed['key'], string>;
+}
+
 export async function seedDatabase(): Promise<void> {
   await db.init();
   await db.runMigrations();
 
-  // Check if already seeded
-  const existingDepts = await db.query<{ count: string }>(
-    'SELECT COUNT(*)::text AS count FROM departments'
-  );
-  if (Number(existingDepts.rows[0]?.count ?? 0) > 0) {
-    return;
+  const useSupabaseAuth = isSupabaseAuthEnabled();
+
+  if (useSupabaseAuth) {
+    const existingSeeded = await db.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count
+       FROM users
+       WHERE LOWER(university_email) = 'admin@mcst.edu.sa'`
+    );
+    if (Number(existingSeeded.rows[0]?.count ?? 0) > 0) {
+      return;
+    }
+  } else {
+    const existingDepts = await db.query<{ count: string }>(
+      'SELECT COUNT(*)::text AS count FROM departments'
+    );
+    if (Number(existingDepts.rows[0]?.count ?? 0) > 0) {
+      return;
+    }
   }
 
-  const adminPass = await bcrypt.hash('AdminPassword123!', 10);
-  const leaderPass = await bcrypt.hash('LeaderPassword123!', 10);
-  const studentPass = await bcrypt.hash('StrongPassword123!', 10);
+  const userIds = useSupabaseAuth
+    ? await resolveSupabaseSeedUserIds()
+    : {
+        admin: SEED_IDS.userAdmin,
+        leader: SEED_IDS.userLeader,
+        sarah: SEED_IDS.userSarah,
+        student: SEED_IDS.userDemoStudent,
+      };
+
+  const adminPass = useSupabaseAuth
+    ? null
+    : await bcrypt.hash('AdminPassword123!', 10);
+  const leaderPass = useSupabaseAuth
+    ? null
+    : await bcrypt.hash('LeaderPassword123!', 10);
+  const studentPass = useSupabaseAuth
+    ? null
+    : await bcrypt.hash('StrongPassword123!', 10);
 
   await db.withTransaction(async (tx) => {
     // 1. Academic Departments
@@ -85,10 +227,10 @@ export async function seedDatabase(): Promise<void> {
          ($4, 'student@mcst.edu.sa', $7, 'STUDENT', TRUE, TRUE, TRUE)
        ON CONFLICT (university_email) DO NOTHING`,
       [
-        SEED_IDS.userAdmin,
-        SEED_IDS.userLeader,
-        SEED_IDS.userSarah,
-        SEED_IDS.userDemoStudent,
+        userIds.admin,
+        userIds.leader,
+        userIds.sarah,
+        userIds.student,
         adminPass,
         leaderPass,
         studentPass,
@@ -104,19 +246,19 @@ export async function seedDatabase(): Promise<void> {
          ($4, $5, '202210888', 'Mohammed Al-Qahtani', 'mohammed_cs', 'https://storage.almaarefa.edu/avatars/mohammed.png', 'Computer Science student at Almaarefa University.', 3)
        ON CONFLICT (user_id) DO NOTHING`,
       [
-        SEED_IDS.userAdmin,
-        SEED_IDS.userLeader,
-        SEED_IDS.userSarah,
-        SEED_IDS.userDemoStudent,
+        userIds.admin,
+        userIds.leader,
+        userIds.sarah,
+        userIds.student,
         SEED_IDS.deptCs,
       ]
     );
 
     for (const uid of [
-      SEED_IDS.userAdmin,
-      SEED_IDS.userLeader,
-      SEED_IDS.userSarah,
-      SEED_IDS.userDemoStudent,
+      userIds.admin,
+      userIds.leader,
+      userIds.sarah,
+      userIds.student,
     ]) {
       await notificationsService.ensurePreferences(uid, tx);
     }
@@ -127,13 +269,13 @@ export async function seedDatabase(): Promise<void> {
        VALUES
          ($1, $3, $5, 'CS312 - Database Systems (Fall 2026)', 'Fall 2026', 2026, 'Official course community for CS312 Database Systems. Share lecture summaries, SQL labs, and past exam discussions.', 'ACTIVE'),
          ($2, $4, $5, 'CS401 - Software Engineering (Fall 2026)', 'Fall 2026', 2026, 'Official discussion group for Software Engineering & Architecture.', 'ACTIVE')
-       ON CONFLICT (course_id) DO NOTHING`,
+       ON CONFLICT (group_id) DO NOTHING`,
       [
         SEED_IDS.classGroupCs312,
         SEED_IDS.classGroupCs401,
         SEED_IDS.courseCs312,
         SEED_IDS.courseCs401,
-        SEED_IDS.userAdmin,
+        userIds.admin,
       ]
     );
 
@@ -143,7 +285,7 @@ export async function seedDatabase(): Promise<void> {
          ($1, $2, 'MEMBER'),
          ($1, $3, 'MEMBER')
        ON CONFLICT (group_id, user_id) DO NOTHING`,
-      [SEED_IDS.classGroupCs312, SEED_IDS.userSarah, SEED_IDS.userDemoStudent]
+      [SEED_IDS.classGroupCs312, userIds.sarah, userIds.student]
     );
 
     // 5. Clubs & Memberships
@@ -153,7 +295,7 @@ export async function seedDatabase(): Promise<void> {
          ($1, $3, 'AI & Robotics Club', 'Technology', 'Exploring artificial intelligence, machine learning, and robotics projects at Almaarefa University.', 'https://storage.almaarefa.edu/clubs/ai.png', 'ACTIVE'),
          ($2, $3, 'Cybersecurity & Ethical Hacking Club', 'Technology', 'Hands-on CTF training, network defense workshops, and security awareness on campus.', 'https://storage.almaarefa.edu/clubs/cyber.png', 'ACTIVE')
        ON CONFLICT (name) DO NOTHING`,
-      [SEED_IDS.clubAi, SEED_IDS.clubCyber, SEED_IDS.userLeader]
+      [SEED_IDS.clubAi, SEED_IDS.clubCyber, userIds.leader]
     );
 
     await tx.query(
@@ -163,12 +305,7 @@ export async function seedDatabase(): Promise<void> {
          ($1, $3, 'MEMBER', 'ACTIVE'),
          ($4, $2, 'PRESIDENT', 'ACTIVE')
        ON CONFLICT (club_id, user_id) DO NOTHING`,
-      [
-        SEED_IDS.clubAi,
-        SEED_IDS.userLeader,
-        SEED_IDS.userSarah,
-        SEED_IDS.clubCyber,
-      ]
+      [SEED_IDS.clubAi, userIds.leader, userIds.sarah, SEED_IDS.clubCyber]
     );
 
     // 6. Campus Events
@@ -177,14 +314,14 @@ export async function seedDatabase(): Promise<void> {
        VALUES
          ($1, $2, $3, 'Introduction to AI & Deep Learning Workshop', 'Interactive session covering AI fundamentals for beginners.', 'Auditorium Hall B', '2026-11-20T10:00:00.000Z', '2026-11-20T12:30:00.000Z')
        ON CONFLICT (event_id) DO NOTHING`,
-      [SEED_IDS.eventAiWorkshop, SEED_IDS.clubAi, SEED_IDS.userLeader]
+      [SEED_IDS.eventAiWorkshop, SEED_IDS.clubAi, userIds.leader]
     );
 
     await tx.query(
       `INSERT INTO event_rsvps (event_id, user_id, status)
        VALUES ($1, $2, 'GOING')
        ON CONFLICT (event_id, user_id) DO NOTHING`,
-      [SEED_IDS.eventAiWorkshop, SEED_IDS.userSarah]
+      [SEED_IDS.eventAiWorkshop, userIds.sarah]
     );
 
     // 7. Sample Post, Comment & Reaction
@@ -197,30 +334,33 @@ export async function seedDatabase(): Promise<void> {
       },
     ]);
 
-    await tx.query(
+    const postInserted = await tx.query<{ post_id: string }>(
       `INSERT INTO posts (post_id, author_id, club_id, class_group_id, post_type, visibility, content, attachments, moderation_status)
        VALUES
          ($1, $2, NULL, $3, 'ACADEMIC', 'CLASS_GROUP', 'Does anyone have the past exam papers for Database Systems (CS312)?', $4::jsonb, 'APPROVED')
-       ON CONFLICT (post_id) DO NOTHING`,
+       ON CONFLICT (post_id) DO NOTHING
+       RETURNING post_id`,
       [
         SEED_IDS.postAcademicCs312,
-        SEED_IDS.userSarah,
+        userIds.sarah,
         SEED_IDS.classGroupCs312,
         sampleAttachments,
       ]
     );
 
-    await tx.query(
-      `INSERT INTO post_comments (post_id, author_id, content)
-       VALUES ($1, $2, 'Yes! I uploaded the Midterm 2025 solutions to the group files.')`,
-      [SEED_IDS.postAcademicCs312, SEED_IDS.userDemoStudent]
-    );
+    if (postInserted.rowCount > 0) {
+      await tx.query(
+        `INSERT INTO post_comments (post_id, author_id, content)
+         VALUES ($1, $2, 'Yes! I uploaded the Midterm 2025 solutions to the group files.')`,
+        [SEED_IDS.postAcademicCs312, userIds.student]
+      );
+    }
 
     await tx.query(
       `INSERT INTO post_reactions (post_id, user_id, reaction_type)
        VALUES ($1, $2, 'LIKE')
        ON CONFLICT (post_id, user_id) DO NOTHING`,
-      [SEED_IDS.postAcademicCs312, SEED_IDS.userDemoStudent]
+      [SEED_IDS.postAcademicCs312, userIds.student]
     );
   });
 }

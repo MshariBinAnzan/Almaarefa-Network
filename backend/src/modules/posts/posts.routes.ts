@@ -4,6 +4,7 @@ import { db } from '../../config/db.js';
 import { authenticate } from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
 import {
+  ConflictError,
   ForbiddenError,
   NotFoundError,
   ValidationError,
@@ -19,6 +20,7 @@ import {
   PostAttachment,
   PostType,
 } from '../../../../shared/types/index.js';
+import { canManageClub } from '../clubs/clubs.routes.js';
 import { notificationsService } from '../notifications/notifications.service.js';
 
 const router = Router();
@@ -184,6 +186,8 @@ router.get(
         } else if (directClubId) {
           params.push(directClubId);
           conditions.push(`p.club_id = $${params.length}`);
+        } else {
+          conditions.push(`p.visibility = 'PUBLIC'`);
         }
       } else {
         throw new ValidationError(
@@ -257,9 +261,21 @@ router.post(
       const userId = req.user!.userId;
       const { postType, clubId, classGroupId, content, attachments } = req.body;
 
+      if (clubId && classGroupId) {
+        throw new ValidationError(
+          'A post cannot belong to both a club and a class group.',
+          [
+            {
+              field: 'clubId',
+              issue: 'Provide either clubId or classGroupId, not both',
+            },
+          ]
+        );
+      }
+
       if (clubId) {
-        const clubCheck = await db.query(
-          'SELECT club_id FROM clubs WHERE club_id = $1',
+        const clubCheck = await db.query<{ club_id: string; status: string }>(
+          'SELECT club_id, status FROM clubs WHERE club_id = $1',
           [clubId]
         );
         if (clubCheck.rowCount === 0) {
@@ -267,17 +283,63 @@ router.post(
             { field: 'clubId', issue: 'Club not found' },
           ]);
         }
+        if (clubCheck.rows[0].status !== 'ACTIVE') {
+          throw new ConflictError('Cannot post in a suspended club.');
+        }
+
+        if (req.user!.role !== 'ADMIN') {
+          const isManager = await canManageClub(
+            clubId,
+            userId,
+            req.user!.role
+          );
+          if (postType === 'CLUB_EVENT' && !isManager) {
+            throw new ForbiddenError(
+              'Only club leaders or administrators can publish club event posts.'
+            );
+          }
+          if (!isManager) {
+            const memberCheck = await db.query(
+              `SELECT membership_id FROM club_members
+               WHERE club_id = $1 AND user_id = $2 AND status = 'ACTIVE'`,
+              [clubId, userId]
+            );
+            if (memberCheck.rowCount === 0) {
+              throw new ForbiddenError(
+                'You must be an active member of this club to post.'
+              );
+            }
+          }
+        }
       }
 
       if (classGroupId) {
-        const groupCheck = await db.query(
-          'SELECT group_id FROM class_group WHERE group_id = $1',
-          [classGroupId]
-        );
+        const groupCheck = await db.query<{
+          group_id: string;
+          status: string;
+        }>('SELECT group_id, status FROM class_group WHERE group_id = $1', [
+          classGroupId,
+        ]);
         if (groupCheck.rowCount === 0) {
           throw new ValidationError('Specified class group does not exist.', [
             { field: 'classGroupId', issue: 'Class group not found' },
           ]);
+        }
+        if (groupCheck.rows[0].status !== 'ACTIVE') {
+          throw new ConflictError('Cannot post in an archived class group.');
+        }
+
+        if (req.user!.role !== 'ADMIN') {
+          const memberCheck = await db.query(
+            `SELECT membership_id FROM class_group_members
+             WHERE group_id = $1 AND user_id = $2`,
+            [classGroupId, userId]
+          );
+          if (memberCheck.rowCount === 0) {
+            throw new ForbiddenError(
+              'You must be a member of this class group to post.'
+            );
+          }
         }
       }
 
@@ -338,6 +400,9 @@ router.get(
       const { postId } = req.params;
       const userId = req.user!.userId;
 
+      const moderationFilter =
+        req.user!.role === 'ADMIN' ? '' : "AND p.moderation_status = 'APPROVED'";
+
       const postRes = await db.query<RawPostRow>(
         `SELECT p.post_id, p.author_id,
                 pr.full_name AS author_full_name,
@@ -355,7 +420,7 @@ router.get(
          FROM posts p
          INNER JOIN users u ON u.user_id = p.author_id
          INNER JOIN profiles pr ON pr.user_id = p.author_id
-         WHERE p.post_id = $1 AND p.is_deleted = FALSE`,
+         WHERE p.post_id = $1 AND p.is_deleted = FALSE ${moderationFilter}`,
         [postId, userId]
       );
 
@@ -470,14 +535,19 @@ router.delete(
         throw new ForbiddenError('You can only delete your own posts.');
       }
 
+      const deletionReason =
+        req.user!.role === 'ADMIN' && existing.rows[0].author_id !== userId
+          ? 'Deleted by administrator'
+          : 'Deleted by author';
+
       await db.query(
         `UPDATE posts
          SET is_deleted = TRUE,
              deleted_at = CURRENT_TIMESTAMP,
              deleted_by = $2,
-             deletion_reason = 'Deleted by author'
+             deletion_reason = $3
          WHERE post_id = $1`,
-        [postId, userId]
+        [postId, userId, deletionReason]
       );
 
       return sendSuccess(
@@ -500,8 +570,10 @@ router.get(
     try {
       const { postId } = req.params;
 
+      const moderationFilter =
+        req.user!.role === 'ADMIN' ? '' : "AND moderation_status = 'APPROVED'";
       const postCheck = await db.query(
-        'SELECT post_id FROM posts WHERE post_id = $1 AND is_deleted = FALSE',
+        `SELECT post_id FROM posts WHERE post_id = $1 AND is_deleted = FALSE ${moderationFilter}`,
         [postId]
       );
       if (postCheck.rowCount === 0) {
@@ -564,11 +636,13 @@ router.post(
       const userId = req.user!.userId;
       const { content } = req.body;
 
+      const moderationFilter =
+        req.user!.role === 'ADMIN' ? '' : "AND moderation_status = 'APPROVED'";
       const postRes = await db.query<{
         post_id: string;
         author_id: string;
       }>(
-        'SELECT post_id, author_id FROM posts WHERE post_id = $1 AND is_deleted = FALSE',
+        `SELECT post_id, author_id FROM posts WHERE post_id = $1 AND is_deleted = FALSE ${moderationFilter}`,
         [postId]
       );
       if (postRes.rowCount === 0) {
@@ -701,8 +775,10 @@ router.post(
       const userId = req.user!.userId;
       const { reactionType } = req.body;
 
+      const moderationFilter =
+        req.user!.role === 'ADMIN' ? '' : "AND moderation_status = 'APPROVED'";
       const postCheck = await db.query(
-        'SELECT post_id FROM posts WHERE post_id = $1 AND is_deleted = FALSE',
+        `SELECT post_id FROM posts WHERE post_id = $1 AND is_deleted = FALSE ${moderationFilter}`,
         [postId]
       );
       if (postCheck.rowCount === 0) {

@@ -93,13 +93,13 @@ export function errorHandler(
       return res.status(422).json(response);
     }
 
-    // Invalid UUID / text representation
+    // Invalid UUID / parameter text representation
     if (err.code === '22P02') {
       const response: ApiErrorResponse = {
         success: false,
         error: {
           code: 'BAD_REQUEST',
-          message: 'Invalid UUID format provided.',
+          message: 'Invalid identifier or parameter format provided.',
         },
       };
       return res.status(400).json(response);

@@ -64,14 +64,6 @@ export async function canManageClub(
 ): Promise<boolean> {
   if (userRole === 'ADMIN') return true;
 
-  const clubRes = await db.query<{ created_by: string }>(
-    'SELECT created_by FROM clubs WHERE club_id = $1',
-    [clubId]
-  );
-  if (clubRes.rowCount > 0 && clubRes.rows[0].created_by === userId) {
-    return true;
-  }
-
   const memberRes = await db.query<{ member_role: string }>(
     `SELECT member_role FROM club_members
      WHERE club_id = $1 AND user_id = $2 AND status = 'ACTIVE'`,
@@ -499,7 +491,7 @@ router.post(
 
       if (existingPending.rowCount > 0) {
         const p = existingPending.rows[0];
-        return sendCreated(
+        return sendSuccess(
           res,
           {
             requestId: p.request_id,
@@ -508,6 +500,7 @@ router.post(
             status: p.status,
             submittedAt: new Date(p.submitted_at).toISOString(),
           },
+          200,
           'Join request is already pending approval.'
         );
       }
@@ -552,6 +545,34 @@ const leaveClubHandler = async (
   try {
     const { clubId } = req.params;
     const userId = req.user!.userId;
+
+    const memberRes = await db.query<{ member_role: string }>(
+      `SELECT member_role FROM club_members
+       WHERE club_id = $1 AND user_id = $2 AND status = 'ACTIVE'`,
+      [clubId, userId]
+    );
+
+    if (
+      memberRes.rowCount > 0 &&
+      ['PRESIDENT', 'LEADER', 'OFFICER', 'ADMIN'].includes(
+        memberRes.rows[0].member_role.toUpperCase()
+      )
+    ) {
+      const otherManagers = await db.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count
+         FROM club_members
+         WHERE club_id = $1
+           AND user_id != $2
+           AND status = 'ACTIVE'
+           AND UPPER(member_role) IN ('PRESIDENT', 'LEADER', 'OFFICER', 'ADMIN')`,
+        [clubId, userId]
+      );
+      if (Number(otherManagers.rows[0]?.count ?? 0) === 0) {
+        throw new ConflictError(
+          'You cannot leave this club as its sole active leader. Assign another leader or contact an administrator first.'
+        );
+      }
+    }
 
     const deletedMember = await db.query(
       'DELETE FROM club_members WHERE club_id = $1 AND user_id = $2 RETURNING membership_id',
@@ -657,6 +678,14 @@ router.get(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { clubId } = req.params;
+      const clubCheck = await db.query(
+        'SELECT club_id FROM clubs WHERE club_id = $1',
+        [clubId]
+      );
+      if (clubCheck.rowCount === 0) {
+        throw new NotFoundError('Club not found.');
+      }
+
       const allowed = await canManageClub(
         clubId,
         req.user!.userId,
@@ -898,6 +927,14 @@ router.get(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { clubId } = req.params;
+      const clubCheck = await db.query(
+        'SELECT club_id FROM clubs WHERE club_id = $1',
+        [clubId]
+      );
+      if (clubCheck.rowCount === 0) {
+        throw new NotFoundError('Club not found.');
+      }
+
       const allowed = await canManageClub(
         clubId,
         req.user!.userId,

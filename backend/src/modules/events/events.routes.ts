@@ -4,13 +4,13 @@ import { db } from '../../config/db.js';
 import { authenticate } from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
 import {
+  ConflictError,
   ForbiddenError,
   NotFoundError,
   ValidationError,
 } from '../../utils/errors.js';
 import { sendCreated, sendSuccess } from '../../utils/response.js';
 import { canManageClub } from '../clubs/clubs.routes.js';
-import { notificationsService } from '../notifications/notifications.service.js';
 
 const router = Router();
 
@@ -223,11 +223,16 @@ router.post(
         club_id: string;
         name: string;
         logo_url: string | null;
-      }>('SELECT club_id, name, logo_url FROM clubs WHERE club_id = $1', [
-        clubId,
-      ]);
+        status: string;
+      }>(
+        'SELECT club_id, name, logo_url, status FROM clubs WHERE club_id = $1',
+        [clubId]
+      );
       if (clubRes.rowCount === 0) {
         throw new NotFoundError('Club not found.');
+      }
+      if (clubRes.rows[0].status !== 'ACTIVE') {
+        throw new ConflictError('Cannot publish events for a suspended club.');
       }
 
       const allowed = await canManageClub(clubId, userId, req.user!.role);
@@ -256,23 +261,24 @@ router.post(
       const ev = inserted.rows[0];
       const club = clubRes.rows[0];
 
-      // Notify active club members
-      const membersRes = await db.query<{ user_id: string }>(
-        `SELECT user_id FROM club_members
-         WHERE club_id = $1 AND status = 'ACTIVE' AND user_id != $2`,
-        [clubId, userId]
+      // Notify active club members in a single batched query respecting preferences
+      await db.query(
+        `INSERT INTO notifications (user_id, type, title, message, reference_type, reference_id)
+         SELECT m.user_id, 'CLUB_EVENT', $3, $4, 'EVENT', $5
+         FROM club_members m
+         LEFT JOIN notification_preferences np ON np.user_id = m.user_id
+         WHERE m.club_id = $1
+           AND m.status = 'ACTIVE'
+           AND m.user_id != $2
+           AND COALESCE(np.club_events, TRUE) = TRUE`,
+        [
+          clubId,
+          userId,
+          `New Event: ${title}`,
+          `${club.name} scheduled "${title}" at ${location}.`,
+          ev.event_id,
+        ]
       );
-
-      for (const m of membersRes.rows) {
-        await notificationsService.createNotification({
-          userId: m.user_id,
-          type: 'CLUB_EVENT',
-          title: `New Event: ${title}`,
-          message: `${club.name} scheduled "${title}" at ${location}.`,
-          referenceType: 'EVENT',
-          referenceId: ev.event_id,
-        });
-      }
 
       return sendCreated(
         res,
@@ -488,6 +494,14 @@ router.delete(
     try {
       const { eventId } = req.params;
       const userId = req.user!.userId;
+
+      const eventCheck = await db.query(
+        'SELECT event_id FROM campus_events WHERE event_id = $1',
+        [eventId]
+      );
+      if (eventCheck.rowCount === 0) {
+        throw new NotFoundError('Campus event not found.');
+      }
 
       await db.query(
         'DELETE FROM event_rsvps WHERE event_id = $1 AND user_id = $2',

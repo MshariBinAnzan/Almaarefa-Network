@@ -30,7 +30,8 @@ export type ReportStatus = 'PENDING' | 'RESOLVED' | 'DISMISSED';
 export type ModerationActionType =
   | 'DELETE_POST'
   | 'APPROVE_POST'
-  | 'DISMISS_REPORT';
+  | 'DISMISS_REPORT'
+  | 'KEEP_POST';
 
 export type UploadCategory =
   | 'verification'

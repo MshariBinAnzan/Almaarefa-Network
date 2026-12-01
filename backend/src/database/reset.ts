@@ -5,14 +5,62 @@ import { seedDatabase } from './seed.js';
 
 async function run() {
   try {
-    await db.close();
-    if (fs.existsSync(env.pgliteDataDir)) {
-      fs.rmSync(env.pgliteDataDir, { recursive: true, force: true });
+    if (env.nodeEnv === 'production') {
+      throw new Error('Refusing to run db:reset in production environment.');
     }
-    await db.init();
+
+    await db.close();
+
+    const isExternalPg =
+      env.dbMode === 'pg' ||
+      (env.dbMode === 'auto' &&
+        Boolean(env.databaseUrl) &&
+        !env.databaseUrl.startsWith('pglite://') &&
+        !env.databaseUrl.startsWith('memory://'));
+
+    if (!isExternalPg) {
+      if (fs.existsSync(env.pgliteDataDir)) {
+        fs.rmSync(env.pgliteDataDir, { recursive: true, force: true });
+      }
+      await db.init();
+    } else {
+      await db.init();
+      await db.exec(`
+        DROP TABLE IF EXISTS
+          upload_tickets,
+          notification_preferences,
+          notifications,
+          club_feedback,
+          event_rsvps,
+          campus_events,
+          post_reactions,
+          post_comments,
+          refresh_tokens,
+          admin_audit_logs,
+          post_moderation_actions,
+          post_reports,
+          posts,
+          club_join_requests,
+          club_members,
+          clubs,
+          club_creation_requests,
+          class_group_members,
+          class_group,
+          student_verification_requests,
+          profiles,
+          users,
+          courses,
+          departments,
+          _schema_migrations
+        CASCADE;
+      `);
+    }
+
     await db.runMigrations();
     await seedDatabase();
-    console.log('Database reset, migrated, and seeded successfully.');
+    console.log(
+      `Database reset, migrated, and seeded successfully (mode: ${db.getMode()}).`
+    );
     await db.close();
   } catch (err) {
     console.error('Database reset failed:', err);
@@ -22,4 +70,3 @@ async function run() {
 }
 
 run();
-

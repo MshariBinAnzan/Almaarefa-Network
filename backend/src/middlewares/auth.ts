@@ -2,6 +2,10 @@ import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { db } from '../config/db.js';
+import {
+  createSupabaseAuthClient,
+  isSupabaseAuthEnabled,
+} from '../config/supabase.js';
 import { ForbiddenError, UnauthorizedError } from '../utils/errors.js';
 import { UserRole } from '../../../shared/types/index.js';
 
@@ -28,6 +32,52 @@ export interface JwtAccessPayload {
   type: 'access';
 }
 
+async function verifyAccessTokenSub(token: string): Promise<string> {
+  if (isSupabaseAuthEnabled()) {
+    const supabase = createSupabaseAuthClient();
+    const { data, error } = await supabase.auth.getUser(token);
+    if (error || !data.user) {
+      const msg = (error?.message || '').toLowerCase();
+      if (msg.includes('expired')) {
+        throw new UnauthorizedError(
+          'Access token has expired. Please refresh your token.',
+          'TOKEN_EXPIRED'
+        );
+      }
+      throw new UnauthorizedError(
+        'Invalid authentication token.',
+        'INVALID_TOKEN'
+      );
+    }
+    return data.user.id;
+  }
+
+  let decoded: JwtAccessPayload;
+  try {
+    decoded = jwt.verify(token, env.jwtAccessSecret) as JwtAccessPayload;
+  } catch (jwtErr: any) {
+    if (jwtErr?.name === 'TokenExpiredError') {
+      throw new UnauthorizedError(
+        'Access token has expired. Please refresh your token.',
+        'TOKEN_EXPIRED'
+      );
+    }
+    throw new UnauthorizedError(
+      'Invalid authentication token.',
+      'INVALID_TOKEN'
+    );
+  }
+
+  if (decoded.type !== 'access' || !decoded.sub) {
+    throw new UnauthorizedError(
+      'Invalid access token payload.',
+      'INVALID_TOKEN'
+    );
+  }
+
+  return decoded.sub;
+}
+
 export async function authenticate(
   req: Request,
   _res: Response,
@@ -47,22 +97,7 @@ export async function authenticate(
       throw new UnauthorizedError('Authentication token is missing.', 'UNAUTHORIZED');
     }
 
-    let decoded: JwtAccessPayload;
-    try {
-      decoded = jwt.verify(token, env.jwtAccessSecret) as JwtAccessPayload;
-    } catch (jwtErr: any) {
-      if (jwtErr?.name === 'TokenExpiredError') {
-        throw new UnauthorizedError(
-          'Access token has expired. Please refresh your token.',
-          'TOKEN_EXPIRED'
-        );
-      }
-      throw new UnauthorizedError('Invalid authentication token.', 'INVALID_TOKEN');
-    }
-
-    if (decoded.type !== 'access' || !decoded.sub) {
-      throw new UnauthorizedError('Invalid access token payload.', 'INVALID_TOKEN');
-    }
+    const userId = await verifyAccessTokenSub(token);
 
     const userRes = await db.query<{
       user_id: string;
@@ -74,7 +109,7 @@ export async function authenticate(
       `SELECT user_id, university_email, role, is_verified, is_active
        FROM users
        WHERE user_id = $1`,
-      [decoded.sub]
+      [userId]
     );
 
     if (userRes.rowCount === 0) {
@@ -119,8 +154,8 @@ export async function optionalAuthenticate(
       return next();
     }
 
-    const decoded = jwt.verify(token, env.jwtAccessSecret) as JwtAccessPayload;
-    if (decoded?.sub && decoded.type === 'access') {
+    const userId = await verifyAccessTokenSub(token);
+    if (userId) {
       const userRes = await db.query<{
         user_id: string;
         university_email: string;
@@ -131,7 +166,7 @@ export async function optionalAuthenticate(
         `SELECT user_id, university_email, role, is_verified, is_active
          FROM users
          WHERE user_id = $1 AND is_active = TRUE`,
-        [decoded.sub]
+        [userId]
       );
       if (userRes.rowCount > 0) {
         const user = userRes.rows[0];

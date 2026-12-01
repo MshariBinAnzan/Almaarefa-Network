@@ -1,6 +1,10 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { db } from '../../config/db.js';
+import {
+  getSupabaseAdminClient,
+  isSupabaseAuthEnabled,
+} from '../../config/supabase.js';
 import { authenticate, authorize } from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
 import {
@@ -271,14 +275,24 @@ adminRouter.post(
       const post = postCheck.rows[0];
 
       if (reportId) {
-        const repCheck = await db.query(
-          'SELECT report_id FROM post_reports WHERE report_id = $1',
-          [reportId]
-        );
+        const repCheck = await db.query<{
+          report_id: string;
+          post_id: string;
+        }>('SELECT report_id, post_id FROM post_reports WHERE report_id = $1', [
+          reportId,
+        ]);
         if (repCheck.rowCount === 0) {
           throw new NotFoundError('Referenced report not found.');
         }
+        if (repCheck.rows[0].post_id !== postId) {
+          throw new ValidationError(
+            'Referenced report does not belong to the specified post.',
+            [{ field: 'reportId', issue: 'Report does not match postId' }]
+          );
+        }
       }
+
+      const actuallySuspended = Boolean(suspendUser && post.author_id !== adminId);
 
       const result = await db.withTransaction(async (tx) => {
         if (actionType === 'DELETE_POST') {
@@ -304,6 +318,20 @@ adminRouter.post(
             [postId, adminId, reason]
           );
         } else {
+          if (actionType === 'APPROVE_POST') {
+            await tx.query(
+              `UPDATE posts
+               SET moderation_status = 'APPROVED',
+                   is_deleted = FALSE,
+                   deleted_at = NULL,
+                   deleted_by = NULL,
+                   deletion_reason = NULL,
+                   updated_at = CURRENT_TIMESTAMP
+               WHERE post_id = $1`,
+              [postId]
+            );
+          }
+
           const newReportStatus =
             actionType === 'DISMISS_REPORT' ? 'DISMISSED' : 'RESOLVED';
           if (reportId) {
@@ -353,12 +381,12 @@ adminRouter.post(
             JSON.stringify({
               reportId: reportId ?? null,
               reason,
-              suspendUser,
+              suspendUser: actuallySuspended,
             }),
           ]
         );
 
-        if (suspendUser && post.author_id !== adminId) {
+        if (actuallySuspended) {
           await tx.query(
             `UPDATE users
              SET is_active = FALSE, updated_at = CURRENT_TIMESTAMP
@@ -399,6 +427,19 @@ adminRouter.post(
         return modAction.rows[0];
       });
 
+      if (suspendUser && post.author_id !== adminId && isSupabaseAuthEnabled()) {
+        const admin = getSupabaseAdminClient();
+        if (admin) {
+          try {
+            await admin.auth.admin.updateUserById(post.author_id, {
+              ban_duration: '876000h',
+            });
+          } catch {
+            // Non-fatal: public.users.is_active = FALSE remains authoritative
+          }
+        }
+      }
+
       return sendSuccess(
         res,
         {
@@ -408,7 +449,7 @@ adminRouter.post(
           adminId: result.admin_id,
           actionType: result.action_type,
           reason: result.reason,
-          userSuspended: Boolean(suspendUser),
+          userSuspended: actuallySuspended,
           actionAt: new Date(result.action_at).toISOString(),
         },
         200,
@@ -561,6 +602,24 @@ adminRouter.patch(
         );
 
         if (status === 'APPROVED') {
+          const dupStudentId = await tx.query(
+            `SELECT user_id FROM profiles WHERE student_id = $1 AND user_id != $2`,
+            [verReq.submitted_student_id, verReq.user_id]
+          );
+          if (dupStudentId.rowCount > 0) {
+            throw new ConflictError(
+              'Submitted student ID is already linked to another student profile.'
+            );
+          }
+
+          await tx.query(
+            `UPDATE profiles
+             SET student_id = $2,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE user_id = $1`,
+            [verReq.user_id, verReq.submitted_student_id]
+          );
+
           await tx.query(
             `UPDATE users
              SET is_verified = TRUE,
@@ -957,6 +1016,12 @@ adminRouter.patch(
       const { isActive, reason } = req.body;
       const adminId = req.user!.userId;
 
+      if (userId === adminId) {
+        throw new ConflictError(
+          'Administrators cannot suspend, change role of, or delete their own account.'
+        );
+      }
+
       const updated = await db.query<{
         user_id: string;
         university_email: string;
@@ -980,6 +1045,19 @@ adminRouter.patch(
            WHERE user_id = $1 AND revoked_at IS NULL`,
           [userId]
         );
+      }
+
+      if (isSupabaseAuthEnabled()) {
+        const admin = getSupabaseAdminClient();
+        if (admin) {
+          try {
+            await admin.auth.admin.updateUserById(userId, {
+              ban_duration: isActive ? 'none' : '876000h',
+            });
+          } catch {
+            // Non-fatal: public.users.is_active remains authoritative
+          }
+        }
       }
 
       await db.query(
@@ -1013,6 +1091,12 @@ adminRouter.patch(
       const { userId } = req.params;
       const { role } = req.body;
       const adminId = req.user!.userId;
+
+      if (userId === adminId) {
+        throw new ConflictError(
+          'Administrators cannot suspend, change role of, or delete their own account.'
+        );
+      }
 
       const updated = await db.query<{
         user_id: string;
@@ -1055,12 +1139,39 @@ adminRouter.delete(
       const { userId } = req.params;
       const adminId = req.user!.userId;
 
+      if (userId === adminId) {
+        throw new ConflictError(
+          'Administrators cannot suspend, change role of, or delete their own account.'
+        );
+      }
+
+      const clubOwnerCheck = await db.query(
+        'SELECT club_id FROM clubs WHERE created_by = $1 LIMIT 1',
+        [userId]
+      );
+      if (clubOwnerCheck.rowCount > 0) {
+        throw new ConflictError(
+          'Cannot delete a user who is the creator of existing clubs. Reassign or remove their clubs first.'
+        );
+      }
+
       const deleted = await db.query(
         'DELETE FROM users WHERE user_id = $1 RETURNING user_id',
         [userId]
       );
       if (deleted.rowCount === 0) {
         throw new NotFoundError('User not found.');
+      }
+
+      if (isSupabaseAuthEnabled()) {
+        const admin = getSupabaseAdminClient();
+        if (admin) {
+          try {
+            await admin.auth.admin.deleteUser(userId);
+          } catch {
+            // Non-fatal if user was already removed from Supabase Auth
+          }
+        }
       }
 
       await db.query(

@@ -34,11 +34,13 @@ class DatabaseManager implements DbClient {
     if (this.initialized) return;
 
     const useExternalPg =
-      env.dbMode === 'pg' ||
-      (env.dbMode === 'auto' &&
-        Boolean(env.databaseUrl) &&
-        !env.databaseUrl.startsWith('pglite://') &&
-        !env.databaseUrl.startsWith('memory://'));
+      customDataDir !== 'memory://' &&
+      env.nodeEnv !== 'test' &&
+      (env.dbMode === 'pg' ||
+        (env.dbMode === 'auto' &&
+          Boolean(env.databaseUrl) &&
+          !env.databaseUrl.startsWith('pglite://') &&
+          !env.databaseUrl.startsWith('memory://')));
 
     if (useExternalPg) {
       this.mode = 'pg';
@@ -47,6 +49,10 @@ class DatabaseManager implements DbClient {
         max: 20,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 5000,
+        ssl: env.databaseSsl ? { rejectUnauthorized: false } : undefined,
+      });
+      this.pgPool.on('error', (err) => {
+        console.error('[PostgreSQL Pool Error]:', err);
       });
       await this.pgPool.query('SELECT 1');
       this.initialized = true;
@@ -191,13 +197,21 @@ class DatabaseManager implements DbClient {
         filename VARCHAR(255) PRIMARY KEY,
         executed_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+      ALTER TABLE _schema_migrations ENABLE ROW LEVEL SECURITY;
     `);
 
     const currentDir = path.dirname(fileURLToPath(import.meta.url));
-    const migrationsDir = path.resolve(currentDir, '../../database/migrations');
+    const candidateDirs = [
+      path.resolve(currentDir, '../../database/migrations'),
+      path.resolve(currentDir, '../../../../database/migrations'),
+      path.resolve(process.cwd(), 'database/migrations'),
+    ];
+    const migrationsDir = candidateDirs.find((dir) => fs.existsSync(dir));
 
-    if (!fs.existsSync(migrationsDir)) {
-      return;
+    if (!migrationsDir) {
+      throw new Error(
+        `Could not locate database/migrations directory. Checked: ${candidateDirs.join(', ')}`
+      );
     }
 
     const files = fs

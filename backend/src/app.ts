@@ -5,7 +5,9 @@ import rateLimit from 'express-rate-limit';
 import fs from 'fs';
 import { env } from './config/env.js';
 import { db } from './config/db.js';
+import { isSupabaseAuthEnabled } from './config/supabase.js';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
+import { ForbiddenError } from './utils/errors.js';
 import { sendSuccess } from './utils/response.js';
 
 import authRouter from './modules/auth/auth.routes.js';
@@ -29,6 +31,10 @@ import notificationsRouter from './modules/notifications/notifications.routes.js
 export function createApp(): Application {
   const app = express();
 
+  if (env.trustProxy) {
+    app.set('trust proxy', env.trustProxy);
+  }
+
   // Security headers (allow cross-origin resource loading for avatars/uploads)
   app.use(
     helmet({
@@ -36,7 +42,7 @@ export function createApp(): Application {
     })
   );
 
-  // CORS configuration for Frontend integration (http://localhost:3000)
+  // CORS configuration for Frontend integration
   app.use(
     cors({
       origin: (origin, callback) => {
@@ -48,7 +54,9 @@ export function createApp(): Application {
         ) {
           return callback(null, true);
         }
-        return callback(new Error(`Origin ${origin} not allowed by CORS`));
+        return callback(
+          new ForbiddenError(`Origin ${origin} not allowed by CORS`)
+        );
       },
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -58,29 +66,69 @@ export function createApp(): Application {
 
   // Rate limiting (disabled in automated test environment)
   if (env.nodeEnv !== 'test') {
+    const rateLimitMessage = {
+      success: false,
+      error: {
+        code: 'RATE_LIMIT_EXCEEDED',
+        message: 'Too many requests, please try again later.',
+      },
+    };
+
     const apiLimiter = rateLimit({
       windowMs: env.rateLimitWindowMs,
       max: env.rateLimitMaxRequests,
       standardHeaders: true,
       legacyHeaders: false,
-      message: {
-        success: false,
-        error: {
-          code: 'RATE_LIMIT_EXCEEDED',
-          message: 'Too many requests, please try again later.',
-        },
-      },
+      message: rateLimitMessage,
     });
     app.use(env.apiPrefix, apiLimiter);
+
+    const authLimiter = rateLimit({
+      windowMs: env.rateLimitWindowMs,
+      max: env.authRateLimitMaxRequests,
+      standardHeaders: true,
+      legacyHeaders: false,
+      message: rateLimitMessage,
+    });
+    app.use(`${env.apiPrefix}/auth/login`, authLimiter);
+    app.use(`${env.apiPrefix}/auth/register`, authLimiter);
+    app.use(`${env.apiPrefix}/auth/refresh-token`, authLimiter);
   }
 
-  // Body parsers
-  app.use(express.json({ limit: '5mb' }));
-  app.use(express.urlencoded({ extended: true, limit: '5mb' }));
+  // Body parsers (skip raw binary presigned PUT route so payloads are never pre-parsed)
+  const jsonParser = express.json({ limit: '5mb' });
+  const urlencodedParser = express.urlencoded({ extended: true, limit: '5mb' });
+  const uploadPutPrefix = `${env.apiPrefix}/uploads/put/`;
 
-  // Static uploads directory
+  app.use((req, res, next) => {
+    if (req.path.startsWith(uploadPutPrefix)) return next();
+    return jsonParser(req, res, next);
+  });
+  app.use((req, res, next) => {
+    if (req.path.startsWith(uploadPutPrefix)) return next();
+    return urlencodedParser(req, res, next);
+  });
+
+  // Static uploads directory (block unauthenticated static access to verification IDs)
   fs.mkdirSync(env.uploadStorageDir, { recursive: true });
+  app.use('/uploads/verification', (_req, _res, next) =>
+    next(new ForbiddenError('Verification documents require authentication.'))
+  );
   app.use('/uploads', express.static(env.uploadStorageDir));
+
+  // Root & API info endpoints
+  const infoHandler = (_req: express.Request, res: express.Response) => {
+    return sendSuccess(res, {
+      service: 'Almaarefa Network Backend API',
+      version: '1.0.0',
+      status: 'running',
+      health: `${env.apiPrefix}/health`,
+      databaseMode: db.getMode(),
+      authMode: isSupabaseAuthEnabled() ? 'supabase' : 'local',
+    });
+  };
+  app.get('/', infoHandler);
+  app.get(env.apiPrefix, infoHandler);
 
   // Healthcheck endpoints
   const healthHandler = (_req: express.Request, res: express.Response) => {
@@ -121,4 +169,3 @@ export function createApp(): Application {
 }
 
 export const app = createApp();
-

@@ -15,6 +15,8 @@ services:
       - pgdata:/var/lib/postgresql/data
       - ./database/migrations/001_base_schema.sql:/docker-entrypoint-initdb.d/001_base_schema.sql:ro
       - ./database/migrations/002_complete_platform_schema.sql:/docker-entrypoint-initdb.d/002_complete_platform_schema.sql:ro
+      - ./database/migrations/003_supabase_auth_and_rls.sql:/docker-entrypoint-initdb.d/003_supabase_auth_and_rls.sql:ro
+      - ./database/migrations/004_multi_semester_class_groups.sql:/docker-entrypoint-initdb.d/004_multi_semester_class_groups.sql:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres -d almaarefa_network']
       interval: 5s
