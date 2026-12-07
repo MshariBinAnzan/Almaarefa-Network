@@ -95,6 +95,13 @@ const refreshTokenSchema = z.object({
     .min(1, 'Refresh token is required'),
 });
 
+const logoutSchema = z
+  .object({
+    refreshToken: z.string().trim().min(1).optional(),
+  })
+  .optional()
+  .default({});
+
 const hashToken = (token: string): string =>
   crypto.createHash('sha256').update(token).digest('hex');
 
@@ -139,15 +146,16 @@ router.post(
   validate({ body: registerSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const {
-        universityEmail,
-        password,
-        fullName,
-        studentId,
-        departmentId,
-        username: requestedUsername,
-        academicYear,
-      } = req.body;
+      return await db.runAsSystem(async () => {
+        const {
+          universityEmail,
+          password,
+          fullName,
+          studentId,
+          departmentId,
+          username: requestedUsername,
+          academicYear,
+        } = req.body;
 
       const normalizedEmail = universityEmail.toLowerCase().trim();
 
@@ -440,17 +448,18 @@ router.post(
         return { userRow, profileRow };
       });
 
-      return sendCreated(res, {
-        userId: created.userRow.user_id,
-        universityEmail: created.userRow.university_email,
-        role: created.userRow.role,
-        emailVerified: created.userRow.email_verified,
-        isVerified: created.userRow.is_verified,
-        profile: {
-          fullName: created.profileRow.full_name,
-          studentId: created.profileRow.student_id,
-          username: created.profileRow.username,
-        },
+        return sendCreated(res, {
+          userId: created.userRow.user_id,
+          universityEmail: created.userRow.university_email,
+          role: created.userRow.role,
+          emailVerified: created.userRow.email_verified,
+          isVerified: created.userRow.is_verified,
+          profile: {
+            fullName: created.profileRow.full_name,
+            studentId: created.profileRow.student_id,
+            username: created.profileRow.username,
+          },
+        });
       });
     } catch (err) {
       next(err);
@@ -464,10 +473,11 @@ router.post(
   validate({ body: loginSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const rawEmail = (req.body.universityEmail || req.body.email || '')
-        .toLowerCase()
-        .trim();
-      const { password } = req.body;
+      return await db.runAsSystem(async () => {
+        const rawEmail = (req.body.universityEmail || req.body.email || '')
+          .toLowerCase()
+          .trim();
+        const { password } = req.body;
 
       if (isSupabaseAuthEnabled()) {
         const supabase = createSupabaseAuthClient();
@@ -638,28 +648,29 @@ router.post(
         [user.user_id, hashToken(refreshToken), expiresAt.toISOString()]
       );
 
-      return sendSuccess(res, {
-        accessToken,
-        refreshToken,
-        expiresIn: env.jwtAccessExpiresIn,
-        user: {
-          userId: user.user_id,
-          email: user.university_email,
-          universityEmail: user.university_email,
-          role: user.role,
-          emailVerified: user.email_verified,
-          isVerified: user.is_verified,
-          isActive: user.is_active,
-          profile: {
-            fullName: user.full_name,
-            username: user.username,
-            studentId: user.student_id,
-            avatarUrl: user.avatar_url,
-            bio: user.bio,
-            departmentId: user.department_id,
-            departmentName: user.department_name,
+        return sendSuccess(res, {
+          accessToken,
+          refreshToken,
+          expiresIn: env.jwtAccessExpiresIn,
+          user: {
+            userId: user.user_id,
+            email: user.university_email,
+            universityEmail: user.university_email,
+            role: user.role,
+            emailVerified: user.email_verified,
+            isVerified: user.is_verified,
+            isActive: user.is_active,
+            profile: {
+              fullName: user.full_name,
+              username: user.username,
+              studentId: user.student_id,
+              avatarUrl: user.avatar_url,
+              bio: user.bio,
+              departmentId: user.department_id,
+              departmentName: user.department_name,
+            },
           },
-        },
+        });
       });
     } catch (err) {
       next(err);
@@ -673,7 +684,8 @@ router.post(
   validate({ body: refreshTokenSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { refreshToken } = req.body;
+      return await db.runAsSystem(async () => {
+        const { refreshToken } = req.body;
 
       if (isSupabaseAuthEnabled()) {
         const supabase = createSupabaseAuthClient();
@@ -813,10 +825,11 @@ router.post(
         );
       });
 
-      return sendSuccess(res, {
-        accessToken,
-        refreshToken: newRefreshToken,
-        expiresIn: env.jwtAccessExpiresIn,
+        return sendSuccess(res, {
+          accessToken,
+          refreshToken: newRefreshToken,
+          expiresIn: env.jwtAccessExpiresIn,
+        });
       });
     } catch (err) {
       next(err);
@@ -828,6 +841,7 @@ router.post(
 router.post(
   '/logout',
   optionalAuthenticate,
+  validate({ body: logoutSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { refreshToken } = req.body || {};
@@ -859,30 +873,32 @@ router.post(
         );
       }
 
-      if (req.user) {
-        if (hasRefreshToken) {
+      await db.runAsSystem(async () => {
+        if (req.user) {
+          if (hasRefreshToken) {
+            await db.query(
+              `UPDATE refresh_tokens
+               SET revoked_at = CURRENT_TIMESTAMP
+               WHERE token_hash = $1 AND user_id = $2`,
+              [hashToken(refreshToken), req.user.userId]
+            );
+          } else {
+            await db.query(
+              `UPDATE refresh_tokens
+               SET revoked_at = CURRENT_TIMESTAMP
+               WHERE user_id = $1 AND revoked_at IS NULL`,
+              [req.user.userId]
+            );
+          }
+        } else if (hasRefreshToken) {
           await db.query(
             `UPDATE refresh_tokens
              SET revoked_at = CURRENT_TIMESTAMP
-             WHERE token_hash = $1 AND user_id = $2`,
-            [hashToken(refreshToken), req.user.userId]
-          );
-        } else {
-          await db.query(
-            `UPDATE refresh_tokens
-             SET revoked_at = CURRENT_TIMESTAMP
-             WHERE user_id = $1 AND revoked_at IS NULL`,
-            [req.user.userId]
+             WHERE token_hash = $1 AND revoked_at IS NULL`,
+            [hashToken(refreshToken)]
           );
         }
-      } else if (hasRefreshToken) {
-        await db.query(
-          `UPDATE refresh_tokens
-           SET revoked_at = CURRENT_TIMESTAMP
-           WHERE token_hash = $1 AND revoked_at IS NULL`,
-          [hashToken(refreshToken)]
-        );
-      }
+      });
 
       return sendSuccess(
         res,

@@ -3,6 +3,8 @@ import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
 import fs from 'fs';
+import path from 'path';
+import { fileURLToPath } from 'url';
 import { env } from './config/env.js';
 import { db } from './config/db.js';
 import { isSupabaseAuthEnabled } from './config/supabase.js';
@@ -28,6 +30,18 @@ import {
 import uploadsRouter from './modules/uploads/uploads.routes.js';
 import notificationsRouter from './modules/notifications/notifications.routes.js';
 
+function resolveFrontendDir(): string | null {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(currentDir, '../../../frontend'),
+    path.resolve(currentDir, '../../../../frontend'),
+    path.resolve(process.cwd(), '../frontend'),
+  ];
+  return (
+    candidates.find((dir) => fs.existsSync(path.join(dir, 'index.html'))) || null
+  );
+}
+
 export function createApp(): Application {
   const app = express();
 
@@ -35,10 +49,40 @@ export function createApp(): Application {
     app.set('trust proxy', env.trustProxy);
   }
 
-  // Security headers (allow cross-origin resource loading for avatars/uploads)
+  // Security headers with CSP supporting static frontend Tailwind Play CDN & Lucide CDN
+  const connectSources = new Set<string>([
+    "'self'",
+    'http://localhost:5000',
+    'http://127.0.0.1:5000',
+    'https://*.supabase.co',
+    ...env.corsOrigins.filter((o) => o !== '*'),
+  ]);
+  if (env.supabaseUrl) {
+    connectSources.add(env.supabaseUrl);
+  }
+
   app.use(
     helmet({
       crossOriginResourcePolicy: { policy: 'cross-origin' },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            "'unsafe-eval'",
+            'https://cdn.tailwindcss.com',
+            'https://unpkg.com',
+          ],
+          styleSrc: ["'self'", "'unsafe-inline'", 'https://cdn.tailwindcss.com'],
+          imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
+          fontSrc: ["'self'", 'data:', 'https:'],
+          connectSrc: Array.from(connectSources),
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+        },
+      },
     })
   );
 
@@ -116,7 +160,7 @@ export function createApp(): Application {
   );
   app.use('/uploads', express.static(env.uploadStorageDir));
 
-  // Root & API info endpoints
+  // API info & Healthcheck endpoints
   const infoHandler = (_req: express.Request, res: express.Response) => {
     return sendSuccess(res, {
       service: 'Almaarefa Network Backend API',
@@ -125,18 +169,19 @@ export function createApp(): Application {
       health: `${env.apiPrefix}/health`,
       databaseMode: db.getMode(),
       authMode: isSupabaseAuthEnabled() ? 'supabase' : 'local',
+      rlsEnforced: db.isRlsEnforced(),
     });
   };
-  app.get('/', infoHandler);
   app.get(env.apiPrefix, infoHandler);
 
-  // Healthcheck endpoints
   const healthHandler = (_req: express.Request, res: express.Response) => {
     return sendSuccess(res, {
       service: 'Almaarefa Network Backend API',
       version: '1.0.0',
       status: 'healthy',
       databaseMode: db.getMode(),
+      authMode: isSupabaseAuthEnabled() ? 'supabase' : 'local',
+      rlsEnforced: db.isRlsEnforced(),
       timestamp: new Date().toISOString(),
     });
   };
@@ -160,6 +205,19 @@ export function createApp(): Application {
   api.use('/notifications', notificationsRouter);
 
   app.use(env.apiPrefix, api);
+
+  // Optionally serve the static Vanilla JS frontend directly from Express
+  const frontendDir =
+    env.serveFrontend && env.nodeEnv !== 'test' ? resolveFrontendDir() : null;
+  if (frontendDir) {
+    app.use(
+      express.static(frontendDir, {
+        index: 'index.html',
+      })
+    );
+  } else {
+    app.get('/', infoHandler);
+  }
 
   // 404 & Central Error Handlers
   app.use(notFoundHandler);

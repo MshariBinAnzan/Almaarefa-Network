@@ -1070,4 +1070,94 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       expect(res.body.error.code).toBe('CONFLICT');
     });
   });
+
+  // ==========================================================================
+  // 11. ROW-LEVEL SECURITY (RLS) POLICIES, FEED ALL-MODE & AUTH VALIDATION
+  // ==========================================================================
+  describe('11. RLS Policies, Feed All-Mode & Auth Validation', () => {
+    it('Enables RLS and creates policies on all 24 domain tables via migration 005', async () => {
+      const migrationCheck = await db.query<{ filename: string }>(
+        `SELECT filename FROM _schema_migrations WHERE filename = '005_rls_policies.sql'`
+      );
+      expect(migrationCheck.rowCount).toBe(1);
+
+      const tablesRes = await db.query<{ tablename: string; rowsecurity: boolean }>(
+        `SELECT tablename, rowsecurity
+         FROM pg_tables
+         WHERE schemaname = 'public' AND tablename <> '_schema_migrations'`
+      );
+      expect(tablesRes.rowCount).toBeGreaterThanOrEqual(24);
+      for (const row of tablesRes.rows) {
+        expect(row.rowsecurity).toBe(true);
+      }
+
+      const policiesRes = await db.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM pg_policies WHERE schemaname = 'public'`
+      );
+      expect(Number(policiesRes.rows[0]?.count ?? 0)).toBeGreaterThanOrEqual(50);
+    });
+
+    it('Resolves auth.uid() and public.is_admin() correctly from JWT session claims', async () => {
+      const adminUserRes = await db.query<{ user_id: string }>(
+        `SELECT user_id FROM users WHERE LOWER(university_email) = 'admin@mcst.edu.sa'`
+      );
+      const sarahUserRes = await db.query<{ user_id: string }>(
+        `SELECT user_id FROM users WHERE LOWER(university_email) = 'sarah@mcst.edu.sa'`
+      );
+      const adminUid = adminUserRes.rows[0].user_id;
+      const sarahUid = sarahUserRes.rows[0].user_id;
+
+      const adminCheck = await db.withTransaction(async (tx) => {
+        await tx.query(
+          `SELECT set_config('request.jwt.claim.sub', $1, true)`,
+          [adminUid]
+        );
+        return tx.query<{ uid: string; is_admin: boolean }>(
+          `SELECT auth.uid()::text AS uid, public.is_admin() AS is_admin`
+        );
+      });
+      expect(adminCheck.rows[0].uid).toBe(adminUid);
+      expect(adminCheck.rows[0].is_admin).toBe(true);
+
+      const sarahCheck = await db.withTransaction(async (tx) => {
+        await tx.query(
+          `SELECT set_config('request.jwt.claims', $1, true), set_config('request.jwt.claim.sub', '', true)`,
+          [JSON.stringify({ sub: sarahUid })]
+        );
+        return tx.query<{ uid: string; is_admin: boolean }>(
+          `SELECT auth.uid()::text AS uid, public.is_admin() AS is_admin`
+        );
+      });
+      expect(sarahCheck.rows[0].uid).toBe(sarahUid);
+      expect(sarahCheck.rows[0].is_admin).toBe(false);
+    });
+
+    it('Returns public + joined-group posts with departmentName on GET /api/v1/posts?feedType=all', async () => {
+      const res = await request(app)
+        .get('/api/v1/posts?feedType=all&page=1&limit=20')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+
+      expect(res.status).toBe(200);
+      expect(res.body.success).toBe(true);
+      expect(Array.isArray(res.body.data)).toBe(true);
+      expect(res.body.data.length).toBeGreaterThanOrEqual(2);
+      expect(res.body.data[0].author.departmentName).toBeTruthy();
+
+      const invalidFeed = await request(app)
+        .get('/api/v1/posts?feedType=unknown')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(invalidFeed.status).toBe(422);
+    });
+
+    it('Rejects unauthenticated protected requests (401) and validates logout body with Zod', async () => {
+      const noAuth = await request(app).get('/api/v1/posts');
+      expect(noAuth.status).toBe(401);
+
+      const badLogout = await request(app)
+        .post('/api/v1/auth/logout')
+        .send({ refreshToken: '' });
+      expect(badLogout.status).toBe(422);
+      expect(badLogout.body.error.code).toBe('VALIDATION_FAILED');
+    });
+  });
 });

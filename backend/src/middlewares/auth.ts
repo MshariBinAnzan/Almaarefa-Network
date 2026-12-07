@@ -21,6 +21,7 @@ declare global {
   namespace Express {
     interface Request {
       user?: AuthenticatedUser;
+      accessToken?: string;
     }
   }
 }
@@ -34,9 +35,12 @@ export interface JwtAccessPayload {
 
 async function verifyAccessTokenSub(token: string): Promise<string> {
   if (isSupabaseAuthEnabled()) {
-    const supabase = createSupabaseAuthClient();
-    const { data, error } = await supabase.auth.getUser(token);
-    if (error || !data.user) {
+    try {
+      const supabase = createSupabaseAuthClient();
+      const { data, error } = await supabase.auth.getUser(token);
+      if (!error && data.user) {
+        return data.user.id;
+      }
       const msg = (error?.message || '').toLowerCase();
       if (msg.includes('expired')) {
         throw new UnauthorizedError(
@@ -44,12 +48,47 @@ async function verifyAccessTokenSub(token: string): Promise<string> {
           'TOKEN_EXPIRED'
         );
       }
+      if (error) {
+        throw new UnauthorizedError(
+          'Invalid authentication token.',
+          'INVALID_TOKEN'
+        );
+      }
+    } catch (err) {
+      if (err instanceof UnauthorizedError) {
+        throw err;
+      }
+      if (env.supabaseJwtSecret) {
+        try {
+          const decoded = jwt.verify(token, env.supabaseJwtSecret) as {
+            sub?: string;
+          };
+          if (decoded?.sub) {
+            return decoded.sub;
+          }
+        } catch (jwtErr: any) {
+          if (jwtErr?.name === 'TokenExpiredError') {
+            throw new UnauthorizedError(
+              'Access token has expired. Please refresh your token.',
+              'TOKEN_EXPIRED'
+            );
+          }
+          throw new UnauthorizedError(
+            'Invalid authentication token.',
+            'INVALID_TOKEN'
+          );
+        }
+      }
       throw new UnauthorizedError(
         'Invalid authentication token.',
         'INVALID_TOKEN'
       );
     }
-    return data.user.id;
+
+    throw new UnauthorizedError(
+      'Invalid authentication token.',
+      'INVALID_TOKEN'
+    );
   }
 
   let decoded: JwtAccessPayload;
@@ -99,17 +138,19 @@ export async function authenticate(
 
     const userId = await verifyAccessTokenSub(token);
 
-    const userRes = await db.query<{
-      user_id: string;
-      university_email: string;
-      role: UserRole;
-      is_verified: boolean;
-      is_active: boolean;
-    }>(
-      `SELECT user_id, university_email, role, is_verified, is_active
-       FROM users
-       WHERE user_id = $1`,
-      [userId]
+    const userRes = await db.runAsSystem(() =>
+      db.query<{
+        user_id: string;
+        university_email: string;
+        role: UserRole;
+        is_verified: boolean;
+        is_active: boolean;
+      }>(
+        `SELECT user_id, university_email, role, is_verified, is_active
+         FROM users
+         WHERE user_id = $1`,
+        [userId]
+      )
     );
 
     if (userRes.rowCount === 0) {
@@ -131,8 +172,16 @@ export async function authenticate(
       isVerified: user.is_verified,
       isActive: user.is_active,
     };
+    req.accessToken = token;
 
-    next();
+    db.runWithUserContext(
+      {
+        userId: req.user.userId,
+        role: req.user.role,
+        email: req.user.universityEmail,
+      },
+      () => next()
+    );
   } catch (err) {
     next(err);
   }
@@ -156,17 +205,19 @@ export async function optionalAuthenticate(
 
     const userId = await verifyAccessTokenSub(token);
     if (userId) {
-      const userRes = await db.query<{
-        user_id: string;
-        university_email: string;
-        role: UserRole;
-        is_verified: boolean;
-        is_active: boolean;
-      }>(
-        `SELECT user_id, university_email, role, is_verified, is_active
-         FROM users
-         WHERE user_id = $1 AND is_active = TRUE`,
-        [userId]
+      const userRes = await db.runAsSystem(() =>
+        db.query<{
+          user_id: string;
+          university_email: string;
+          role: UserRole;
+          is_verified: boolean;
+          is_active: boolean;
+        }>(
+          `SELECT user_id, university_email, role, is_verified, is_active
+           FROM users
+           WHERE user_id = $1 AND is_active = TRUE`,
+          [userId]
+        )
       );
       if (userRes.rowCount > 0) {
         const user = userRes.rows[0];
@@ -177,6 +228,15 @@ export async function optionalAuthenticate(
           isVerified: user.is_verified,
           isActive: user.is_active,
         };
+        req.accessToken = token;
+        return db.runWithUserContext(
+          {
+            userId: req.user.userId,
+            role: req.user.role,
+            email: req.user.universityEmail,
+          },
+          () => next()
+        );
       }
     }
     next();
@@ -204,4 +264,3 @@ export function authorize(...allowedRoles: UserRole[]) {
     next();
   };
 }
-

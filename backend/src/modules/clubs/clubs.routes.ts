@@ -835,36 +835,34 @@ router.patch(
         );
         const clubName = clubRes.rows[0]?.name || 'Student Club';
 
-        await notificationsService.createNotification(
-          {
-            userId: joinReq.user_id,
-            type: 'CLUB_REQUEST_UPDATE',
-            title:
-              status === 'APPROVED'
-                ? `Welcome to ${clubName}!`
-                : `Club Join Request Update (${clubName})`,
-            message:
-              status === 'APPROVED'
-                ? `Your request to join ${clubName} has been approved.`
-                : `Your request to join ${clubName} was not approved.${reviewNote ? ` Note: ${reviewNote}` : ''}`,
-            referenceType: 'CLUB',
-            referenceId: clubId,
-          },
-          tx
-        );
-
-        return resUpdate.rows[0];
+        return { updated: resUpdate.rows[0], clubName };
       });
 
+      await notificationsService.createNotification({
+        userId: joinReq.user_id,
+        type: 'CLUB_REQUEST_UPDATE',
+        title:
+          status === 'APPROVED'
+            ? `Welcome to ${updated.clubName}!`
+            : `Club Join Request Update (${updated.clubName})`,
+        message:
+          status === 'APPROVED'
+            ? `Your request to join ${updated.clubName} has been approved.`
+            : `Your request to join ${updated.clubName} was not approved.${reviewNote ? ` Note: ${reviewNote}` : ''}`,
+        referenceType: 'CLUB',
+        referenceId: clubId,
+      });
+
+      const reqRow = updated.updated;
       return sendSuccess(res, {
-        requestId: updated.request_id,
-        clubId: updated.club_id,
-        userId: updated.user_id,
-        status: updated.status,
-        reviewedBy: updated.reviewed_by,
-        reviewNote: updated.review_note,
-        submittedAt: new Date(updated.submitted_at).toISOString(),
-        reviewedAt: new Date(updated.reviewed_at).toISOString(),
+        requestId: reqRow.request_id,
+        clubId: reqRow.club_id,
+        userId: reqRow.user_id,
+        status: reqRow.status,
+        reviewedBy: reqRow.reviewed_by,
+        reviewNote: reqRow.review_note,
+        submittedAt: new Date(reqRow.submitted_at).toISOString(),
+        reviewedAt: new Date(reqRow.reviewed_at).toISOString(),
       });
     } catch (err) {
       next(err);

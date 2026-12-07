@@ -36,6 +36,30 @@ export function createSupabaseAuthClient(): SupabaseClient {
   });
 }
 
+/**
+ * Creates a user-scoped Supabase client carrying the user's Bearer JWT
+ * so Supabase PostgREST/Storage calls execute strictly under the user's RLS policies.
+ */
+export function createSupabaseUserClient(accessToken: string): SupabaseClient {
+  if (!env.supabaseUrl || !env.supabasePublishableKey) {
+    throw new Error(
+      'SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY must be configured when using Supabase Auth.'
+    );
+  }
+  return createClient(env.supabaseUrl, env.supabasePublishableKey, {
+    global: {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+      },
+    },
+    auth: {
+      persistSession: false,
+      autoRefreshToken: false,
+      detectSessionInUrl: false,
+    },
+  });
+}
+
 let adminClient: SupabaseClient | null = null;
 
 /**

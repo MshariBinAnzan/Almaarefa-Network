@@ -1,132 +1,292 @@
-/* -------------------------------------------------------------------------- */
-/*  Two-Theme Design Tokens                                                   */
-/*  - light (default) : Warm Study Paper (low-glare sepia + Almaarefa teal)   */
-/*  - dark            : Obsidian Dark (AMOLED carbon + luminous cyan)         */
-/* -------------------------------------------------------------------------- */
+/* ========================================================================== */
+/*  Almaarefa Network — Design Tokens                                         */
+/*                                                                            */
+/*  Themes                                                                    */
+/*    light (default) : Warm Study Paper (low-glare sand + Almaarefa teal)    */
+/*    dark            : Obsidian Dark (carbon surfaces + luminous cyan)       */
+/*                                                                            */
+/*  Colour model                                                              */
+/*    Every palette token is an OKLCH channel triplet "L C H" consumed by     */
+/*    tailwind-config.js as `oklch(var(--token) / <alpha-value>)`. OKLCH is   */
+/*    perceptually uniform: two tokens with the same L read as equally light  */
+/*    regardless of hue. Each scale keeps one hue so tints stay consistent.   */
+/* ========================================================================== */
 
 :root,
 html[data-theme='light'] {
   color-scheme: light;
 
-  --c-white: 255 253 248;
-  --c-slate-50: 246 241 231;
-  --c-slate-100: 238 230 215;
-  --c-slate-200: 222 211 191;
-  --c-slate-300: 199 185 161;
-  --c-slate-400: 146 132 110;
-  --c-slate-500: 109 96 77;
-  --c-slate-600: 82 71 55;
-  --c-slate-700: 61 52 39;
-  --c-slate-800: 41 35 26;
-  --c-slate-900: 26 22 16;
+  /* Neutrals — warm sand, hue 80 */
+  --c-white: 99.4% 0.007 80;     /* card surface (ivory)            */
+  --c-slate-50: 95.9% 0.014 80;  /* page canvas (parchment)         */
+  --c-slate-100: 92.7% 0.022 80; /* inputs, chips, hover            */
+  --c-slate-200: 87% 0.03 80;
+  --c-slate-300: 79.1% 0.037 80;
+  --c-slate-400: 62% 0.036 80;   /* muted icons                     */
+  --c-slate-500: 49.6% 0.033 80; /* metadata                        */
+  --c-slate-600: 40.4% 0.03 80;  /* body copy                       */
+  --c-slate-700: 33.1% 0.025 80;
+  --c-slate-800: 26% 0.018 80;
+  --c-slate-900: 20.3% 0.013 80; /* headings (espresso ink)         */
 
-  --c-brand-50: 236 250 253;
-  --c-brand-100: 207 242 249;
-  --c-brand-200: 163 229 242;
-  --c-brand-300: 103 210 232;
-  --c-brand-400: 34 184 214;
-  --c-brand-500: 11 153 184;
-  --c-brand-600: 9 127 156;
-  --c-brand-700: 11 105 130;
-  --c-brand-800: 14 79 99;
-  --c-brand-900: 12 57 72;
+  /* Brand — Almaarefa logo teal, hue 220 */
+  --c-brand-50: 97.6% 0.015 220;
+  --c-brand-100: 93.8% 0.038 220;
+  --c-brand-200: 88.2% 0.068 220;
+  --c-brand-300: 80.9% 0.103 220;
+  --c-brand-400: 72.3% 0.122 220;
+  --c-brand-500: 63.2% 0.113 220;
+  --c-brand-600: 55.3% 0.1 220;
+  --c-brand-700: 48.4% 0.087 220; /* primary CTA fill                */
+  --c-brand-800: 39.9% 0.069 220;
+  --c-brand-900: 32.2% 0.054 220;
+
+  /* Elevation — light mode separates layers with hairlines + soft shadow */
+  --surface-0: 95.9% 0.014 80;   /* page base                       */
+  --surface-1: 99.4% 0.007 80;   /* cards, panels                   */
+  --surface-2: 96.4% 0.013 80;   /* nested sub-cards, inset wells   */
+  --surface-3: 100% 0 0;         /* popovers, active segmented pill */
+
+  /* Alpha borders — translucent so they blend into any surface */
+  --line: rgb(0 0 0 / 0.12);
+
+  /* Toast — inverse (dark) chip on the light canvas */
+  --toast-bg: 20.8% 0.04 262;
+  --toast-fg: 98.4% 0.003 262;
+  --toast-muted: 86.9% 0.02 262;
+  --toast-hover: 27.9% 0.037 262;
 }
 
 html[data-theme='dark'] {
   color-scheme: dark;
 
-  --c-white: 17 23 38;
-  --c-slate-50: 9 13 22;
-  --c-slate-100: 26 35 54;
-  --c-slate-200: 38 50 74;
-  --c-slate-300: 56 71 102;
-  --c-slate-400: 100 116 145;
-  --c-slate-500: 148 163 184;
-  --c-slate-600: 182 194 214;
-  --c-slate-700: 209 218 232;
-  --c-slate-800: 229 235 245;
-  --c-slate-900: 248 250 252;
+  /* Neutrals — cool carbon, hue 262 */
+  --c-white: 20.7% 0.031 262;    /* card surface                    */
+  --c-slate-50: 16% 0.02 262;    /* page canvas                     */
+  --c-slate-100: 25.7% 0.038 262;
+  --c-slate-200: 31.8% 0.046 262;
+  --c-slate-300: 39.9% 0.056 262;
+  --c-slate-400: 55.7% 0.049 262;
+  --c-slate-500: 71.1% 0.035 262;
+  --c-slate-600: 81.1% 0.031 262;
+  --c-slate-700: 88.6% 0.022 262;
+  --c-slate-800: 93.8% 0.015 262;
+  --c-slate-900: 98.4% 0.003 262;
 
-  --c-brand-50: 17 38 64;
-  --c-brand-100: 24 54 92;
-  --c-brand-200: 38 82 138;
-  --c-brand-300: 125 211 252;
-  --c-brand-400: 56 189 248;
-  --c-brand-500: 14 165 233;
-  --c-brand-600: 56 189 248;
-  --c-brand-700: 2 132 199;
-  --c-brand-800: 15 35 66;
-  --c-brand-900: 9 20 40;
+  /* Brand — deep fills at hue 256, luminous accents at hue 234 */
+  --c-brand-50: 26.6% 0.056 256;  /* active nav / badge fill         */
+  --c-brand-100: 33.1% 0.077 256;
+  --c-brand-200: 43.7% 0.105 256;
+  --c-brand-300: 82.8% 0.101 234;
+  --c-brand-400: 75.4% 0.139 234;
+  --c-brand-500: 68.5% 0.148 234; /* focus ring                      */
+  --c-brand-600: 75.4% 0.139 234; /* inline icons / links            */
+  --c-brand-700: 58.8% 0.139 234; /* primary CTA fill                */
+  --c-brand-800: 25.8% 0.064 256;
+  --c-brand-900: 19.3% 0.044 256;
+
+  /* Elevation — depth comes from lighter surface steps, not shadows:
+     base 16% → card 20.7% → sub-card 25.2% → popover 30.5% */
+  --surface-0: 16% 0.02 262;
+  --surface-1: 20.7% 0.031 262;
+  --surface-2: 25.2% 0.037 262;
+  --surface-3: 30.5% 0.043 262;
+
+  --line: rgb(255 255 255 / 0.12);
+
+  /* Toast — the highest surface step instead of a dark drop shadow */
+  --toast-bg: 30.5% 0.043 262;
+  --toast-fg: 98.4% 0.003 262;
+  --toast-muted: 81.1% 0.031 262;
+  --toast-hover: 36% 0.048 262;
 }
 
+/* -------------------------------------------------------------------------- */
+/*  Dark-mode elevation: drop shadows are invisible on carbon and only muddy  */
+/*  the edges, so neutralise them. Only --tw-shadow is reset, which keeps     */
+/*  Tailwind ring utilities (focus rings) intact.                             */
+/* -------------------------------------------------------------------------- */
+html[data-theme='dark'] .shadow-sm,
+html[data-theme='dark'] .shadow,
+html[data-theme='dark'] .shadow-md,
+html[data-theme='dark'] .shadow-lg,
+html[data-theme='dark'] .shadow-xl {
+  --tw-shadow: 0 0 #0000;
+  --tw-shadow-colored: 0 0 #0000;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Dark-mode readability tweaks for brand text and semantic status badges    */
+/* -------------------------------------------------------------------------- */
 html[data-theme='dark'] .text-brand-700 {
-  color: rgb(56 189 248);
+  color: oklch(75.4% 0.139 234);
 }
 html[data-theme='dark'] .hover\:text-brand-700:hover,
 html[data-theme='dark'] .hover\:text-brand-800:hover {
-  color: rgb(125 211 252);
+  color: oklch(82.8% 0.101 234);
 }
 
 html[data-theme='dark'] .bg-emerald-50 {
-  background-color: rgba(16, 185, 129, 0.14);
+  background-color: oklch(69.6% 0.149 162.5 / 0.14);
 }
 html[data-theme='dark'] .border-emerald-200,
 html[data-theme='dark'] .border-emerald-300 {
-  border-color: rgba(52, 211, 153, 0.32);
+  border-color: oklch(77.3% 0.153 163.2 / 0.32);
 }
 html[data-theme='dark'] .text-emerald-700,
 html[data-theme='dark'] .text-emerald-900 {
-  color: rgb(110 231 183);
+  color: oklch(84.5% 0.13 165);
 }
 
 html[data-theme='dark'] .bg-amber-50,
 html[data-theme='dark'] .bg-amber-100 {
-  background-color: rgba(245, 158, 11, 0.15);
+  background-color: oklch(76.9% 0.165 70.1 / 0.15);
 }
 html[data-theme='dark'] .border-amber-200 {
-  border-color: rgba(251, 191, 36, 0.32);
+  border-color: oklch(83.7% 0.164 84.4 / 0.32);
 }
 html[data-theme='dark'] .text-amber-700,
 html[data-theme='dark'] .text-amber-800,
 html[data-theme='dark'] .text-amber-900 {
-  color: rgb(252 211 77);
+  color: oklch(87.9% 0.153 91.6);
 }
 
 html[data-theme='dark'] .bg-blue-50 {
-  background-color: rgba(59, 130, 246, 0.16);
+  background-color: oklch(62.3% 0.188 259.8 / 0.16);
 }
 html[data-theme='dark'] .border-blue-200 {
-  border-color: rgba(96, 165, 250, 0.32);
+  border-color: oklch(71.4% 0.143 254.6 / 0.32);
 }
 html[data-theme='dark'] .text-blue-700,
 html[data-theme='dark'] .text-blue-900 {
-  color: rgb(147 197 253);
+  color: oklch(80.9% 0.096 251.8);
 }
 
 html[data-theme='dark'] .bg-teal-50 {
-  background-color: rgba(20, 184, 166, 0.16);
+  background-color: oklch(70.4% 0.123 182.5 / 0.16);
 }
 html[data-theme='dark'] .border-teal-200 {
-  border-color: rgba(45, 212, 191, 0.32);
+  border-color: oklch(78.5% 0.133 181.9 / 0.32);
 }
 html[data-theme='dark'] .text-teal-700 {
-  color: rgb(94 234 212);
+  color: oklch(85.5% 0.125 181.1);
 }
 
 html[data-theme='dark'] .bg-red-50,
 html[data-theme='dark'] .hover\:bg-red-50:hover {
-  background-color: rgba(239, 68, 68, 0.15);
+  background-color: oklch(63.7% 0.208 25.3 / 0.15);
 }
 html[data-theme='dark'] .border-red-200,
 html[data-theme='dark'] .border-red-300 {
-  border-color: rgba(248, 113, 113, 0.35);
+  border-color: oklch(71.1% 0.166 22.2 / 0.35);
 }
 html[data-theme='dark'] .text-red-700 {
-  color: rgb(252 165 165);
+  color: oklch(80.8% 0.103 19.6);
+}
+
+html[data-theme='dark'] .hover\:bg-rose-50:hover {
+  background-color: oklch(64.5% 0.215 16.4 / 0.15);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Gradients — interpolated in OKLCH so the blend stays saturated instead    */
+/*  of passing through the grey midpoint sRGB produces. The first declaration */
+/*  is a fallback for browsers without gradient colour-space support.         */
+/* -------------------------------------------------------------------------- */
+.bg-hero-gradient {
+  background-image: linear-gradient(
+    to bottom right,
+    oklch(37.9% 0.138 265.5),
+    oklch(28.2% 0.087 267.9),
+    oklch(20.8% 0.04 265.8)
+  );
+  background-image: linear-gradient(
+    to bottom right in oklch,
+    oklch(37.9% 0.138 265.5),
+    oklch(28.2% 0.087 267.9),
+    oklch(20.8% 0.04 265.8)
+  );
+}
+
+.bg-trust-gradient {
+  background-image: linear-gradient(
+    to bottom right,
+    oklch(37.9% 0.138 265.5),
+    oklch(28.2% 0.087 267.9)
+  );
+  background-image: linear-gradient(
+    to bottom right in oklch,
+    oklch(37.9% 0.138 265.5),
+    oklch(28.2% 0.087 267.9)
+  );
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Iconography — Lucide stroke width follows the font weight of the text it  */
+/*  sits beside. Font-weight utilities set --icon-stroke and every SVG reads  */
+/*  it, so the nearest weighted ancestor always wins (CSS beats the SVG       */
+/*  stroke-width attribute). Default 1.5 matches regular 400 text.            */
+/* -------------------------------------------------------------------------- */
+svg.lucide {
+  stroke-width: var(--icon-stroke, 1.5);
+}
+.font-normal { --icon-stroke: 1.5; }
+.font-medium { --icon-stroke: 1.75; }
+.font-semibold { --icon-stroke: 2; }
+.font-bold { --icon-stroke: 2.25; }
+
+/* Explicit overrides for icons whose weighted label is a sibling, not a parent */
+.icon-regular { --icon-stroke: 1.5; }
+.icon-medium { --icon-stroke: 1.75; }
+.icon-semibold { --icon-stroke: 2; }
+.icon-bold { --icon-stroke: 2.25; }
+
+/* -------------------------------------------------------------------------- */
+/*  Horizontal scrollers — fade the edges that have more content behind them. */
+/*  --fade-start / --fade-end are toggled by JS (0px when at that edge), so a */
+/*  scroller that fits entirely shows no fade at all.                         */
+/* -------------------------------------------------------------------------- */
+.scroll-fade-x {
+  --fade-size: 24px;
+  --fade-start: 0px;
+  --fade-end: 0px;
+  -webkit-mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
+  mask-image: linear-gradient(
+    90deg,
+    transparent,
+    #000 var(--fade-start),
+    #000 calc(100% - var(--fade-end)),
+    transparent
+  );
+  scrollbar-width: none;
+}
+.scroll-fade-x::-webkit-scrollbar {
+  display: none;
+}
+.scroll-fade-x[data-fade-start] { --fade-start: var(--fade-size); }
+.scroll-fade-x[data-fade-end] { --fade-end: var(--fade-size); }
+
+/* -------------------------------------------------------------------------- */
+/*  Base & Dynamic Viewport Height                                            */
+/* -------------------------------------------------------------------------- */
+.min-h-dvh {
+  min-height: 100vh;
+  min-height: 100dvh;
+}
+
+select option {
+  background-color: oklch(var(--surface-1));
+  color: oklch(var(--c-slate-900));
 }
 
 body {
-  background-color: rgb(var(--c-slate-50));
-  color: rgb(var(--c-slate-900));
+  background-color: oklch(var(--surface-0));
+  color: oklch(var(--c-slate-900));
   transition: background-color 0.2s ease, color 0.2s ease;
 }

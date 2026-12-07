@@ -13,6 +13,9 @@ window.Validators = {
   validatePassword(password) {
     if (!password) return 'Password is required.';
     if (password.length < 8) return 'Password must be at least 8 characters long.';
+    if (!/[A-Za-z]/.test(password) || !/[0-9]/.test(password)) {
+      return 'Password must contain at least one letter and one number.';
+    }
     return null;
   },
 

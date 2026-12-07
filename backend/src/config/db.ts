@@ -2,6 +2,7 @@ import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
 import fs from 'fs';
 import path from 'path';
+import { AsyncLocalStorage } from 'async_hooks';
 import { fileURLToPath } from 'url';
 import { env } from './env.js';
 
@@ -20,14 +21,71 @@ export interface DbClient {
   exec(sql: string): Promise<void>;
 }
 
+export interface RlsUserContext {
+  userId: string;
+  role: string;
+  email?: string;
+}
+
+type RlsStore = RlsUserContext | 'SYSTEM';
+
+const rlsStorage = new AsyncLocalStorage<RlsStore>();
+
+async function applyRlsSessionContext(
+  poolClient: pg.PoolClient,
+  ctx: RlsUserContext,
+  useAuthenticatedRole: boolean
+): Promise<void> {
+  const claims = JSON.stringify({
+    sub: ctx.userId,
+    role: 'authenticated',
+    email: ctx.email ?? null,
+    app_metadata: { role: ctx.role },
+  });
+
+  await poolClient.query(
+    `SELECT set_config('request.jwt.claim.sub', $1, true),
+            set_config('request.jwt.claim.role', 'authenticated', true),
+            set_config('request.jwt.claims', $2, true)`,
+    [ctx.userId, claims]
+  );
+
+  if (useAuthenticatedRole) {
+    await poolClient.query('SET LOCAL ROLE authenticated');
+  }
+}
+
 class DatabaseManager implements DbClient {
   private pgPool: pg.Pool | null = null;
   private pglite: PGlite | null = null;
   private initialized = false;
   private mode: 'pg' | 'pglite' = 'pglite';
+  private hasAuthenticatedRole = false;
 
   public getMode(): 'pg' | 'pglite' {
     return this.mode;
+  }
+
+  public isRlsEnforced(): boolean {
+    if (this.mode !== 'pg') return false;
+    if (env.dbEnforceRls === 'false') return false;
+    if (env.dbEnforceRls === 'true') return true;
+    return this.hasAuthenticatedRole;
+  }
+
+  public runWithUserContext<T>(ctx: RlsUserContext, fn: () => T): T {
+    return rlsStorage.run(ctx, fn);
+  }
+
+  public runAsSystem<T>(fn: () => T): T {
+    return rlsStorage.run('SYSTEM', fn);
+  }
+
+  private getActiveUserContext(): RlsUserContext | null {
+    if (!this.isRlsEnforced()) return null;
+    const store = rlsStorage.getStore();
+    if (!store || store === 'SYSTEM') return null;
+    return store;
   }
 
   public async init(customDataDir?: string): Promise<void> {
@@ -44,6 +102,7 @@ class DatabaseManager implements DbClient {
 
     if (useExternalPg) {
       this.mode = 'pg';
+      this.hasAuthenticatedRole = false;
       this.pgPool = new Pool({
         connectionString: env.databaseUrl,
         max: 20,
@@ -55,11 +114,22 @@ class DatabaseManager implements DbClient {
         console.error('[PostgreSQL Pool Error]:', err);
       });
       await this.pgPool.query('SELECT 1');
+
+      try {
+        const roleRes = await this.pgPool.query<{ exists: boolean }>(
+          `SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') AS exists`
+        );
+        this.hasAuthenticatedRole = Boolean(roleRes.rows[0]?.exists);
+      } catch {
+        this.hasAuthenticatedRole = false;
+      }
+
       this.initialized = true;
       return;
     }
 
     this.mode = 'pglite';
+    this.hasAuthenticatedRole = false;
     const targetDir =
       customDataDir ??
       (env.nodeEnv === 'test' || env.databaseUrl === 'memory://'
@@ -85,6 +155,30 @@ class DatabaseManager implements DbClient {
     }
 
     if (this.pgPool) {
+      const userCtx = this.getActiveUserContext();
+      if (userCtx) {
+        const poolClient = await this.pgPool.connect();
+        try {
+          await poolClient.query('BEGIN');
+          await applyRlsSessionContext(
+            poolClient,
+            userCtx,
+            this.hasAuthenticatedRole
+          );
+          const res = await poolClient.query(sql, params);
+          await poolClient.query('COMMIT');
+          return {
+            rows: res.rows as T[],
+            rowCount: res.rowCount ?? res.rows.length,
+          };
+        } catch (err) {
+          await poolClient.query('ROLLBACK').catch(() => {});
+          throw err;
+        } finally {
+          poolClient.release();
+        }
+      }
+
       const res = await this.pgPool.query(sql, params);
       return {
         rows: res.rows as T[],
@@ -136,9 +230,17 @@ class DatabaseManager implements DbClient {
     }
 
     if (this.pgPool) {
+      const userCtx = this.getActiveUserContext();
       const poolClient = await this.pgPool.connect();
       try {
         await poolClient.query('BEGIN');
+        if (userCtx) {
+          await applyRlsSessionContext(
+            poolClient,
+            userCtx,
+            this.hasAuthenticatedRole
+          );
+        }
         const txClient: DbClient = {
           query: async <R = Record<string, any>>(
             sql: string,
@@ -155,7 +257,7 @@ class DatabaseManager implements DbClient {
         await poolClient.query('COMMIT');
         return result;
       } catch (err) {
-        await poolClient.query('ROLLBACK');
+        await poolClient.query('ROLLBACK').catch(() => {});
         throw err;
       } finally {
         poolClient.release();
@@ -244,6 +346,7 @@ class DatabaseManager implements DbClient {
       await this.pglite.close();
       this.pglite = null;
     }
+    this.hasAuthenticatedRole = false;
     this.initialized = false;
   }
 

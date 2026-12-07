@@ -66,6 +66,42 @@ const reactionSchema = z.object({
   reactionType: z.enum(['LIKE', 'HELPFUL', 'CELEBRATE']).default('LIKE'),
 });
 
+const listPostsQuerySchema = z.object({
+  feedType: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .pipe(z.enum(['all', 'general', 'class_group', 'club']))
+    .optional(),
+  feed_type: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .pipe(z.enum(['all', 'general', 'class_group', 'club']))
+    .optional(),
+  targetId: z.string().uuid('targetId must be a valid UUID').optional(),
+  target_id: z.string().uuid('target_id must be a valid UUID').optional(),
+  classGroupId: z.string().uuid('classGroupId must be a valid UUID').optional(),
+  class_group_id: z.string().uuid('class_group_id must be a valid UUID').optional(),
+  clubId: z.string().uuid('clubId must be a valid UUID').optional(),
+  club_id: z.string().uuid('club_id must be a valid UUID').optional(),
+  postType: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .pipe(z.enum(['GENERAL', 'ACADEMIC', 'CLUB_EVENT']))
+    .optional(),
+  post_type: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .pipe(z.enum(['GENERAL', 'ACADEMIC', 'CLUB_EVENT']))
+    .optional(),
+  search: z.string().trim().max(200).optional(),
+  page: z.coerce.number().int().positive().optional(),
+  limit: z.coerce.number().int().positive().max(100).optional(),
+});
+
 interface RawPostRow {
   post_id: string;
   author_id: string;
@@ -73,6 +109,7 @@ interface RawPostRow {
   author_username: string;
   author_avatar_url: string | null;
   author_is_verified: boolean;
+  author_department_name?: string | null;
   club_id: string | null;
   class_group_id: string | null;
   post_type: PostType;
@@ -106,6 +143,7 @@ function formatPostRow(row: RawPostRow) {
       username: row.author_username,
       avatarUrl: row.author_avatar_url,
       isVerified: Boolean(row.author_is_verified),
+      departmentName: row.author_department_name || 'Almaarefa University',
     },
     clubId: row.club_id,
     classGroupId: row.class_group_id,
@@ -127,6 +165,7 @@ function formatPostRow(row: RawPostRow) {
 router.get(
   '/',
   authenticate,
+  validate({ query: listPostsQuerySchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.userId;
@@ -179,6 +218,20 @@ router.get(
         }
         params.push(clubId);
         conditions.push(`p.club_id = $${params.length}`);
+      } else if (feedType === 'all') {
+        if (directClassGroupId) {
+          params.push(directClassGroupId);
+          conditions.push(`p.class_group_id = $${params.length}`);
+        } else if (directClubId) {
+          params.push(directClubId);
+          conditions.push(`p.club_id = $${params.length}`);
+        } else if (req.user!.role !== 'ADMIN') {
+          params.push(userId);
+          const uIdx = params.length;
+          conditions.push(
+            `(p.visibility = 'PUBLIC' OR p.author_id = $${uIdx} OR (p.class_group_id IS NOT NULL AND EXISTS (SELECT 1 FROM class_group_members cgm WHERE cgm.group_id = p.class_group_id AND cgm.user_id = $${uIdx})) OR (p.club_id IS NOT NULL AND EXISTS (SELECT 1 FROM club_members cm WHERE cm.club_id = p.club_id AND cm.user_id = $${uIdx} AND cm.status = 'ACTIVE')))`
+          );
+        }
       } else if (feedType === 'general') {
         if (directClassGroupId) {
           params.push(directClassGroupId);
@@ -191,8 +244,8 @@ router.get(
         }
       } else {
         throw new ValidationError(
-          'Invalid feedType. Must be general, class_group, or club.',
-          [{ field: 'feedType', issue: 'Must be general, class_group, or club' }]
+          'Invalid feedType. Must be all, general, class_group, or club.',
+          [{ field: 'feedType', issue: 'Must be all, general, class_group, or club' }]
         );
       }
 
@@ -226,6 +279,7 @@ router.get(
                 pr.username AS author_username,
                 pr.avatar_url AS author_avatar_url,
                 u.is_verified AS author_is_verified,
+                d.name AS author_department_name,
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 (SELECT COUNT(*)::text FROM post_reactions r WHERE r.post_id = p.post_id) AS likes_count,
@@ -237,6 +291,7 @@ router.get(
          FROM posts p
          INNER JOIN users u ON u.user_id = p.author_id
          INNER JOIN profiles pr ON pr.user_id = p.author_id
+         LEFT JOIN departments d ON d.department_id = pr.department_id
          ${whereSql}
          ORDER BY p.created_at DESC
          LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
@@ -372,6 +427,7 @@ router.post(
                 pr.username AS author_username,
                 pr.avatar_url AS author_avatar_url,
                 u.is_verified AS author_is_verified,
+                d.name AS author_department_name,
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 0 AS likes_count,
@@ -380,6 +436,7 @@ router.post(
          FROM posts p
          INNER JOIN users u ON u.user_id = p.author_id
          INNER JOIN profiles pr ON pr.user_id = p.author_id
+         LEFT JOIN departments d ON d.department_id = pr.department_id
          WHERE p.post_id = $1`,
         [postId]
       );
@@ -409,6 +466,7 @@ router.get(
                 pr.username AS author_username,
                 pr.avatar_url AS author_avatar_url,
                 u.is_verified AS author_is_verified,
+                d.name AS author_department_name,
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 (SELECT COUNT(*)::text FROM post_reactions r WHERE r.post_id = p.post_id) AS likes_count,
@@ -420,6 +478,7 @@ router.get(
          FROM posts p
          INNER JOIN users u ON u.user_id = p.author_id
          INNER JOIN profiles pr ON pr.user_id = p.author_id
+         LEFT JOIN departments d ON d.department_id = pr.department_id
          WHERE p.post_id = $1 AND p.is_deleted = FALSE ${moderationFilter}`,
         [postId, userId]
       );
@@ -488,6 +547,7 @@ router.patch(
                 pr.username AS author_username,
                 pr.avatar_url AS author_avatar_url,
                 u.is_verified AS author_is_verified,
+                d.name AS author_department_name,
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 (SELECT COUNT(*)::text FROM post_reactions r WHERE r.post_id = p.post_id) AS likes_count,
@@ -499,6 +559,7 @@ router.patch(
          FROM posts p
          INNER JOIN users u ON u.user_id = p.author_id
          INNER JOIN profiles pr ON pr.user_id = p.author_id
+         LEFT JOIN departments d ON d.department_id = pr.department_id
          WHERE p.post_id = $1`,
         [postId, userId]
       );

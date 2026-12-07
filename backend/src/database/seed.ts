@@ -27,6 +27,8 @@ export const SEED_IDS = {
   clubCyber: 'a12efc5e-4c8e-4cbe-8cee-3c1e8c4edc7e',
   eventAiWorkshop: 'f512762a-ecff-4b31-90a8-b67dbec14331',
   postAcademicCs312: 'd2a0d922-1264-42b7-a3cf-73fc34dcbeea',
+  postCampusWelcome: 'e3b1e033-2375-43c8-b4d0-84ad45edcf01',
+  postClubAiEvent: 'f4c2f144-3486-44d9-c5e1-95be56fed002',
 };
 
 interface DemoUserSeed {
@@ -361,6 +363,21 @@ export async function seedDatabase(): Promise<void> {
        VALUES ($1, $2, 'LIKE')
        ON CONFLICT (post_id, user_id) DO NOTHING`,
       [SEED_IDS.postAcademicCs312, userIds.student]
+    );
+
+    await tx.query(
+      `INSERT INTO posts (post_id, author_id, club_id, class_group_id, post_type, visibility, content, attachments, moderation_status)
+       VALUES
+         ($1, $2, NULL, NULL, 'GENERAL', 'PUBLIC', 'Welcome to the semester on Almaarefa Network! Verify your Student ID under My Profile to publish in course communities and campus feeds.', '[]'::jsonb, 'APPROVED'),
+         ($3, $4, $5, NULL, 'CLUB_EVENT', 'CLUB', 'Registration is now open for the AI & Robotics Club Deep Learning Workshop in Auditorium Hall B. RSVP on the Events Calendar!', '[]'::jsonb, 'APPROVED')
+       ON CONFLICT (post_id) DO NOTHING`,
+      [
+        SEED_IDS.postCampusWelcome,
+        userIds.admin,
+        SEED_IDS.postClubAiEvent,
+        userIds.leader,
+        SEED_IDS.clubAi,
+      ]
     );
   });
 }

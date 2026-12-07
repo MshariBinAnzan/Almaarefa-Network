@@ -13,15 +13,18 @@ export interface EnvConfig {
   trustProxy: boolean | number | string;
   corsOrigins: string[];
   dbMode: 'auto' | 'pg' | 'pglite';
+  dbEnforceRls: 'auto' | 'true' | 'false';
   databaseUrl: string;
   databaseSsl: boolean;
   pgliteDataDir: string;
   autoMigrate: boolean;
   autoSeed: boolean;
+  serveFrontend: boolean;
   authMode: 'auto' | 'supabase' | 'local';
   supabaseUrl: string;
   supabasePublishableKey: string;
   supabaseSecretKey: string;
+  supabaseJwtSecret: string;
   supabaseAutoConfirmEmail: boolean;
   allowedEmailDomains: string[];
   jwtAccessSecret: string;
@@ -79,12 +82,14 @@ export const env: EnvConfig = {
   trustProxy: parseTrustProxy(process.env.TRUST_PROXY),
   corsOrigins: (
     process.env.CORS_ORIGIN ||
-    'http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173'
+    'http://localhost:3000,http://127.0.0.1:3000,http://localhost:5000,http://127.0.0.1:5000,http://localhost:5173,http://localhost:5500,http://127.0.0.1:5500'
   )
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean),
   dbMode: (process.env.DB_MODE as EnvConfig['dbMode']) || 'auto',
+  dbEnforceRls:
+    (process.env.DB_ENFORCE_RLS as EnvConfig['dbEnforceRls']) || 'auto',
   databaseUrl,
   databaseSsl: parseBoolean(process.env.DATABASE_SSL, defaultDatabaseSsl),
   pgliteDataDir:
@@ -92,6 +97,10 @@ export const env: EnvConfig = {
     path.resolve(process.cwd(), 'database', '.pgdata'),
   autoMigrate: parseBoolean(process.env.AUTO_MIGRATE, true),
   autoSeed: parseBoolean(process.env.AUTO_SEED, true),
+  serveFrontend: parseBoolean(
+    process.env.SERVE_FRONTEND,
+    process.env.NODE_ENV !== 'test'
+  ),
   authMode: (process.env.AUTH_MODE as EnvConfig['authMode']) || 'auto',
   supabaseUrl: (process.env.SUPABASE_URL || '').trim(),
   supabasePublishableKey: (
@@ -104,6 +113,7 @@ export const env: EnvConfig = {
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
     ''
   ).trim(),
+  supabaseJwtSecret: (process.env.SUPABASE_JWT_SECRET || '').trim(),
   supabaseAutoConfirmEmail: parseBoolean(
     process.env.SUPABASE_AUTO_CONFIRM_EMAIL,
     true

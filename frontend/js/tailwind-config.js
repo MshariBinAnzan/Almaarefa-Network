@@ -1,36 +1,54 @@
+// Tailwind CDN config. Theme colours resolve to OKLCH CSS variables defined in
+// css/styles.css, so switching data-theme on <html> re-skins every utility.
+const oklchVar = (name) => `oklch(var(${name}) / <alpha-value>)`;
+const scale = (prefix, steps) =>
+  Object.fromEntries(steps.map((s) => [s, oklchVar(`--c-${prefix}-${s}`)]));
+
+const STEPS = [50, 100, 200, 300, 400, 500, 600, 700, 800, 900];
+
 window.tailwind = window.tailwind || {};
 window.tailwind.config = {
   theme: {
     extend: {
       colors: {
-        white: 'rgb(var(--c-white) / <alpha-value>)',
-        slate: {
-          50: 'rgb(var(--c-slate-50) / <alpha-value>)',
-          100: 'rgb(var(--c-slate-100) / <alpha-value>)',
-          200: 'rgb(var(--c-slate-200) / <alpha-value>)',
-          300: 'rgb(var(--c-slate-300) / <alpha-value>)',
-          400: 'rgb(var(--c-slate-400) / <alpha-value>)',
-          500: 'rgb(var(--c-slate-500) / <alpha-value>)',
-          600: 'rgb(var(--c-slate-600) / <alpha-value>)',
-          700: 'rgb(var(--c-slate-700) / <alpha-value>)',
-          800: 'rgb(var(--c-slate-800) / <alpha-value>)',
-          900: 'rgb(var(--c-slate-900) / <alpha-value>)',
+        // Card surface alias (kept as `white` so existing bg-white classes theme correctly)
+        white: oklchVar('--c-white'),
+        slate: scale('slate', STEPS),
+        brand: scale('brand', STEPS),
+
+        // Elevation ladder: page base -> card -> sub-card -> popover / active pill
+        surface: {
+          0: oklchVar('--surface-0'),
+          1: oklchVar('--surface-1'),
+          2: oklchVar('--surface-2'),
+          3: oklchVar('--surface-3'),
         },
-        brand: {
-          50: 'rgb(var(--c-brand-50) / <alpha-value>)',
-          100: 'rgb(var(--c-brand-100) / <alpha-value>)',
-          200: 'rgb(var(--c-brand-200) / <alpha-value>)',
-          300: 'rgb(var(--c-brand-300) / <alpha-value>)',
-          400: 'rgb(var(--c-brand-400) / <alpha-value>)',
-          500: 'rgb(var(--c-brand-500) / <alpha-value>)',
-          600: 'rgb(var(--c-brand-600) / <alpha-value>)',
-          700: 'rgb(var(--c-brand-700) / <alpha-value>)',
-          800: 'rgb(var(--c-brand-800) / <alpha-value>)',
-          900: 'rgb(var(--c-brand-900) / <alpha-value>)',
+
+        // Translucent hairlines for cards, inputs, dividers and modals
+        line: {
+          DEFAULT: 'var(--line)',
+          inverse: 'rgb(255 255 255 / 0.12)', // on always-dark panels (hero, trust card)
         },
+
+        // Theme-independent colours for text/fills that sit on brand or dark panels
+        inverse: {
+          DEFAULT: 'oklch(100% 0 0 / <alpha-value>)',
+          muted: 'oklch(93.2% 0.032 255.6 / <alpha-value>)',
+          subtle: 'oklch(88.2% 0.057 254.1 / <alpha-value>)',
+          accent: 'oklch(80.9% 0.096 251.8 / <alpha-value>)',
+        },
+        logo: 'oklch(48.4% 0.087 222.5 / <alpha-value>)',
+
+        toast: {
+          DEFAULT: oklchVar('--toast-bg'),
+          fg: oklchVar('--toast-fg'),
+          muted: oklchVar('--toast-muted'),
+          hover: oklchVar('--toast-hover'),
+        },
+
         teal: {
-          500: '#0d9488',
-          600: '#0f766e',
+          500: 'oklch(60% 0.104 184.7 / <alpha-value>)',
+          600: 'oklch(51.1% 0.086 186.4 / <alpha-value>)',
         },
       },
     },

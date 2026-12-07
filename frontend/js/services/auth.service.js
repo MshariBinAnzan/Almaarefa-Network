@@ -1,103 +1,160 @@
-const TOKEN_STORAGE_KEYS = {
-  ACCESS_TOKEN: 'almaarefa_access_token',
-  REFRESH_TOKEN: 'almaarefa_refresh_token',
-  USER: 'almaarefa_user',
-};
+(function () {
+  const TOKEN_KEYS = window.ApiClient.TOKEN_KEYS;
 
-window.AuthService = {
-  TOKEN_STORAGE_KEYS,
-
-  getCurrentUser() {
+  function saveUser(user) {
     try {
-      const storedUser = localStorage.getItem(TOKEN_STORAGE_KEYS.USER);
-      const token = localStorage.getItem(TOKEN_STORAGE_KEYS.ACCESS_TOKEN);
-      if (storedUser && token) {
-        return JSON.parse(storedUser);
+      if (user) {
+        localStorage.setItem(TOKEN_KEYS.USER, JSON.stringify(user));
+      } else {
+        localStorage.removeItem(TOKEN_KEYS.USER);
       }
-      // Default to Verified Student in Mock Mode on first visit
-      const defaultUser = window.AlmaarefaData.MOCK_USERS.studentVerified;
-      localStorage.setItem(TOKEN_STORAGE_KEYS.ACCESS_TOKEN, 'mock-jwt-access-token-' + Date.now());
-      localStorage.setItem(TOKEN_STORAGE_KEYS.USER, JSON.stringify(defaultUser));
-      return defaultUser;
     } catch {
-      return window.AlmaarefaData.MOCK_USERS.studentVerified;
+      // Ignore storage failures
     }
-  },
+  }
 
-  async login({ universityEmail, password }) {
-    await new Promise((r) => setTimeout(r, 350));
-    const emailErr = window.Validators.validateUniversityEmail(universityEmail);
-    if (emailErr) {
-      throw {
-        error: {
-          code: 'VALIDATION_FAILED',
-          message: 'Invalid university email format or credentials.',
-          details: [{ field: 'universityEmail', issue: emailErr }],
+  function getStoredUser() {
+    try {
+      const raw = localStorage.getItem(TOKEN_KEYS.USER);
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function hasToken() {
+    return Boolean(window.ApiClient.getAccessToken());
+  }
+
+  window.AuthService = {
+    TOKEN_STORAGE_KEYS: TOKEN_KEYS,
+
+    getCurrentUser() {
+      return hasToken() ? getStoredUser() : null;
+    },
+
+    async fetchCurrentUser() {
+      const res = await window.ApiClient.get('/auth/me', {
+        noRedirectOnAuthFail: true,
+      });
+      if (res?.data) {
+        saveUser(res.data);
+      }
+      return res?.data || null;
+    },
+
+    async login({ universityEmail, password }) {
+      const res = await window.ApiClient.post(
+        '/auth/login',
+        {
+          universityEmail: universityEmail.trim().toLowerCase(),
+          password,
         },
-      };
-    }
+        { skipAuth: true }
+      );
 
-    const emailLower = universityEmail.trim().toLowerCase();
-    const users = window.AlmaarefaData.MOCK_USERS;
-    let matchedUser = users.studentVerified;
+      const data = res?.data;
+      if (!data?.accessToken || !data?.user) {
+        throw new window.ApiClient.ApiError(
+          'Unexpected response from authentication server.',
+          500,
+          'INVALID_RESPONSE'
+        );
+      }
 
-    if (emailLower.includes('admin')) {
-      matchedUser = users.admin;
-    } else if (emailLower.includes('leader')) {
-      matchedUser = users.clubLeader;
-    } else if (emailLower.includes('new')) {
-      matchedUser = users.studentUnverified;
-    } else {
-      matchedUser = { ...users.studentVerified, universityEmail: emailLower };
-    }
+      window.ApiClient.setTokens({
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken,
+      });
+      saveUser(data.user);
+      return data.user;
+    },
 
-    localStorage.setItem(TOKEN_STORAGE_KEYS.ACCESS_TOKEN, 'mock-jwt-access-token-' + Date.now());
-    localStorage.setItem(TOKEN_STORAGE_KEYS.REFRESH_TOKEN, 'mock-jwt-refresh-token-' + Date.now());
-    localStorage.setItem(TOKEN_STORAGE_KEYS.USER, JSON.stringify(matchedUser));
-    return matchedUser;
-  },
+    async register(payload) {
+      const regRes = await window.ApiClient.post(
+        '/auth/register',
+        {
+          fullName: payload.fullName.trim(),
+          studentId: payload.studentId.trim(),
+          departmentId: payload.departmentId || null,
+          universityEmail: payload.universityEmail.trim().toLowerCase(),
+          password: payload.password,
+        },
+        { skipAuth: true }
+      );
 
-  async register(payload) {
-    await new Promise((r) => setTimeout(r, 400));
-    const dept = window.AlmaarefaData.MOCK_DEPARTMENTS.find(
-      (d) => d.departmentId === payload.departmentId
-    );
-    const username = payload.universityEmail.split('@')[0].toLowerCase();
+      try {
+        const user = await this.login({
+          universityEmail: payload.universityEmail,
+          password: payload.password,
+        });
+        return { user, requiresEmailConfirmation: false };
+      } catch (err) {
+        if (err?.code === 'EMAIL_NOT_CONFIRMED') {
+          return {
+            user: regRes?.data || null,
+            requiresEmailConfirmation: true,
+          };
+        }
+        throw err;
+      }
+    },
 
-    const newAuthUser = {
-      userId: 'new-user-' + Date.now(),
-      universityEmail: payload.universityEmail.trim().toLowerCase(),
-      role: 'STUDENT',
-      emailVerified: false,
-      isVerified: false,
-      profile: {
-        fullName: payload.fullName.trim(),
-        studentId: payload.studentId.trim(),
-        username,
-        departmentId: payload.departmentId,
-        departmentName: dept ? dept.name : 'Computer Science',
-        avatarUrl: null,
-      },
-    };
+    async requireAuth() {
+      if (!hasToken()) {
+        window.ApiClient.clearSession();
+        window.location.replace('login.html');
+        return null;
+      }
 
-    localStorage.setItem(TOKEN_STORAGE_KEYS.ACCESS_TOKEN, 'mock-jwt-access-token-' + Date.now());
-    localStorage.setItem(TOKEN_STORAGE_KEYS.REFRESH_TOKEN, 'mock-jwt-refresh-token-' + Date.now());
-    localStorage.setItem(TOKEN_STORAGE_KEYS.USER, JSON.stringify(newAuthUser));
-    return newAuthUser;
-  },
+      try {
+        const user = await this.fetchCurrentUser();
+        if (!user) {
+          window.ApiClient.clearSession();
+          window.location.replace('login.html?session=expired');
+          return null;
+        }
+        return user;
+      } catch (err) {
+        if (err?.status === 401 || err?.status === 403) {
+          window.ApiClient.clearSession();
+          window.location.replace('login.html?session=expired');
+          return null;
+        }
+        throw err;
+      }
+    },
 
-  switchMockPersona(personaKey) {
-    const selected = window.AlmaarefaData.MOCK_USERS[personaKey];
-    if (!selected) return null;
-    localStorage.setItem(TOKEN_STORAGE_KEYS.ACCESS_TOKEN, 'mock-jwt-access-token-' + Date.now());
-    localStorage.setItem(TOKEN_STORAGE_KEYS.USER, JSON.stringify(selected));
-    return selected;
-  },
+    async redirectIfAuthenticated() {
+      if (!hasToken()) return false;
+      try {
+        const user = await this.fetchCurrentUser();
+        if (user) {
+          window.location.replace('index.html');
+          return true;
+        }
+      } catch {
+        window.ApiClient.clearSession();
+      }
+      return false;
+    },
 
-  logout() {
-    localStorage.removeItem(TOKEN_STORAGE_KEYS.ACCESS_TOKEN);
-    localStorage.removeItem(TOKEN_STORAGE_KEYS.REFRESH_TOKEN);
-    localStorage.removeItem(TOKEN_STORAGE_KEYS.USER);
-    window.location.href = 'login.html';
-  },
-};
+    async logout() {
+      const refreshToken = window.ApiClient.getRefreshToken();
+      try {
+        if (hasToken() || refreshToken) {
+          await window.ApiClient.post(
+            '/auth/logout',
+            refreshToken ? { refreshToken } : {},
+            { noRedirectOnAuthFail: true }
+          );
+        }
+      } catch {
+        // Always clear client session even if server logout fails
+      } finally {
+        window.ApiClient.clearSession();
+        window.location.href = 'login.html';
+      }
+    },
+  };
+})();
