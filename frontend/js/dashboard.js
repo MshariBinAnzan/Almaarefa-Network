@@ -4,9 +4,11 @@
   const MAX_ID_FILE_BYTES = 5 * 1024 * 1024;
   const ACCEPTED_ID_TYPES = ['image/jpeg', 'image/png', 'application/pdf'];
 
+  const initialParams = new URLSearchParams(window.location.search);
+
   const state = {
     user: window.AuthService.getCurrentUser(),
-    activeSection: new URLSearchParams(window.location.search).get('tab') || 'feed',
+    activeSection: initialParams.get('tab') || 'feed',
     feedFilter: 'ALL',
     searchQuery: '',
     isBootstrapping: true,
@@ -17,11 +19,32 @@
     postAttachmentFile: null,
     isPublishingPost: false,
     posts: [],
+    bookmarks: [],
+    bookmarksLoading: false,
+    bookmarksError: null,
     classGroups: [],
     clubs: [],
     events: [],
     reportedPostIds: new Set(),
     expandedComments: {}, // { [postId]: { loading, items, draft, submitting, error } }
+    chat: {
+      roomType: initialParams.get('roomType') || null,
+      roomId: initialParams.get('roomId') || null,
+      room: null,
+      messages: [],
+      loading: false,
+      error: null,
+      errorCode: null,
+      draft: '',
+      sending: false,
+      status: 'disconnected',
+    },
+    showEventForm: false,
+    isSubmittingEvent: false,
+    eventFormError: null,
+    eventDraft: null,
+    deleteOwnPostModal: null, // { postId, preview, submitting }
+    adminDeleteModal: null, // { postId, preview, reasonCategory, reasonText, error, submitting }
     verificationStatus: null,
     idFile: null,
     idFileError: null,
@@ -37,6 +60,48 @@
 
   let toastTimer = null;
   let searchTimer = null;
+  let chatSubscription = null;
+
+  function getCurrentUserId() {
+    return state.user?.userId || state.user?.id || null;
+  }
+
+  function isOwnPost(post) {
+    const uid = getCurrentUserId();
+    const authorId = post?.author?.userId || post?.authorId || null;
+    return Boolean(uid && authorId && uid === authorId);
+  }
+
+  function isPostBookmarked(post) {
+    return Boolean(post?.isBookmarked || post?.stats?.hasBookmarked);
+  }
+
+  function getEventOwnerLabel(ev) {
+    return ev?.club?.name || ev?.clubName || ev?.classGroupTitle || 'Campus Event';
+  }
+
+  function formatTimeShort(iso) {
+    return new Date(iso).toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  }
+
+  function getTodayDateValue() {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  }
+
+  function closeChatStream() {
+    if (chatSubscription) {
+      chatSubscription.close();
+      chatSubscription = null;
+    }
+    state.chat.status = 'disconnected';
+  }
 
   function updateScrollFade(el) {
     const maxScroll = el.scrollWidth - el.clientWidth;
@@ -115,6 +180,7 @@
   function getNavItems() {
     const items = [
       { id: 'feed', label: 'Campus Feed', icon: 'home' },
+      { id: 'bookmarks', label: 'Bookmarks', icon: 'bookmark' },
       { id: 'courses', label: 'Course Groups', icon: 'book-open' },
       { id: 'clubs', label: 'Student Clubs', icon: 'users' },
       { id: 'calendar', label: 'Events Calendar', icon: 'calendar' },
@@ -199,14 +265,17 @@
     const mobileNav = document.getElementById('mobile-nav');
     if (mobileNav) {
       mobileNav.innerHTML = navItems
-        .slice(0, 5)
         .map((item) => {
-          const isActive = state.activeSection === item.id;
+          const isActive =
+            state.activeSection === item.id ||
+            (state.activeSection === 'chat' &&
+              ((state.chat.roomType === 'course' && item.id === 'courses') ||
+                (state.chat.roomType === 'club' && item.id === 'clubs')));
           return `
             <button
               type="button"
               data-nav-section="${item.id}"
-              class="flex flex-col items-center gap-1 px-2 py-1 rounded-lg text-[11px] cursor-pointer ${
+              class="flex flex-col items-center gap-1 px-2 py-1 rounded-lg text-[11px] cursor-pointer shrink-0 ${
                 isActive ? 'text-brand-700 font-semibold' : 'text-slate-500 font-medium'
               }"
             >
@@ -219,6 +288,7 @@
     }
 
     renderMainSection();
+    renderModal();
     if (window.lucide) window.lucide.createIcons();
     requestAnimationFrame(bindHorizontalScrollers);
   }
@@ -259,11 +329,109 @@
     }
 
     if (state.activeSection === 'feed') main.innerHTML = renderFeedSection();
+    else if (state.activeSection === 'bookmarks') main.innerHTML = renderBookmarksSection();
     else if (state.activeSection === 'courses') main.innerHTML = renderCoursesSection();
     else if (state.activeSection === 'clubs') main.innerHTML = renderClubsSection();
+    else if (state.activeSection === 'chat') main.innerHTML = renderChatSection();
     else if (state.activeSection === 'calendar') main.innerHTML = renderCalendarSection();
     else if (state.activeSection === 'profile') main.innerHTML = renderProfileSection();
     else if (state.activeSection === 'admin') main.innerHTML = renderAdminSection();
+  }
+
+  function renderModal() {
+    const container = document.getElementById('modal-container');
+    if (!container) return;
+
+    if (state.deleteOwnPostModal) {
+      const m = state.deleteOwnPostModal;
+      container.innerHTML = `
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" data-modal-backdrop>
+          <div role="dialog" aria-modal="true" aria-labelledby="delete-own-modal-title" class="w-full max-w-md bg-surface-1 rounded-2xl border border-line shadow-xl p-6 space-y-4">
+            <div class="flex items-start gap-3">
+              <div class="w-10 h-10 rounded-xl bg-red-50 text-red-600 flex items-center justify-center shrink-0">
+                <i data-lucide="trash-2" class="w-5 h-5"></i>
+              </div>
+              <div class="min-w-0 flex-1">
+                <h2 id="delete-own-modal-title" class="text-base font-bold text-slate-900">Delete your post?</h2>
+                <p class="text-xs text-slate-600 mt-1">This will permanently remove your post from the campus feed and any bookmarks.</p>
+              </div>
+            </div>
+            ${
+              m.preview
+                ? `<p class="text-xs text-slate-700 bg-surface-2 border border-line rounded-lg p-3 line-clamp-3">“${escapeHtml(m.preview)}”</p>`
+                : ''
+            }
+            <div class="flex items-center justify-end gap-2 pt-2">
+              <button type="button" data-close-modal ${m.submitting ? 'disabled' : ''} class="bg-surface-2 border border-line hover:bg-surface-3 text-slate-700 text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer disabled:opacity-60">
+                Cancel
+              </button>
+              <button type="button" id="confirm-delete-own-post-btn" ${m.submitting ? 'disabled' : ''} class="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-inverse text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer disabled:opacity-60">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                <span>${m.submitting ? 'Deleting…' : 'Delete Post'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      `;
+      if (window.lucide) window.lucide.createIcons();
+      return;
+    }
+
+    if (state.adminDeleteModal) {
+      const m = state.adminDeleteModal;
+      container.innerHTML = `
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" data-modal-backdrop>
+          <form id="admin-report-delete-form" role="dialog" aria-modal="true" aria-labelledby="admin-delete-modal-title" class="w-full max-w-md bg-surface-1 rounded-2xl border border-line shadow-xl p-6 space-y-4">
+            <div class="flex items-start gap-3">
+              <div class="w-10 h-10 rounded-xl bg-amber-50 text-amber-700 flex items-center justify-center shrink-0">
+                <i data-lucide="shield-alert" class="w-5 h-5"></i>
+              </div>
+              <div class="min-w-0 flex-1">
+                <h2 id="admin-delete-modal-title" class="text-base font-bold text-slate-900">Report &amp; Delete Post</h2>
+                <p class="text-xs text-slate-600 mt-1">Policy requires logging a moderation report before an admin can delete another user's post.</p>
+              </div>
+            </div>
+            ${
+              m.preview
+                ? `<p class="text-xs text-slate-700 bg-surface-2 border border-line rounded-lg p-3 line-clamp-3">“${escapeHtml(m.preview)}”</p>`
+                : ''
+            }
+            ${
+              m.error
+                ? `<div role="alert" class="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">${escapeHtml(m.error)}</div>`
+                : ''
+            }
+            <div>
+              <label for="admin-report-category" class="block text-xs font-semibold text-slate-700 mb-1">Report Category</label>
+              <select id="admin-report-category" class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-2 focus:bg-surface-1 focus:border-brand-500 outline-none">
+                <option value="POLICY_VIOLATION" ${m.reasonCategory === 'POLICY_VIOLATION' ? 'selected' : ''}>Campus Policy Violation</option>
+                <option value="SPAM" ${m.reasonCategory === 'SPAM' ? 'selected' : ''}>Spam / Commercial Advertising</option>
+                <option value="HARASSMENT" ${m.reasonCategory === 'HARASSMENT' ? 'selected' : ''}>Harassment / Abusive Content</option>
+                <option value="MISINFORMATION" ${m.reasonCategory === 'MISINFORMATION' ? 'selected' : ''}>Misinformation / Academic Integrity</option>
+                <option value="OTHER" ${m.reasonCategory === 'OTHER' ? 'selected' : ''}>Other</option>
+              </select>
+            </div>
+            <div>
+              <label for="admin-report-reason" class="block text-xs font-semibold text-slate-700 mb-1">Report Reason (required)</label>
+              <textarea id="admin-report-reason" rows="3" required minlength="2" placeholder="Explain why this post is being reported and removed…" class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-2 focus:bg-surface-1 focus:border-brand-500 outline-none">${escapeHtml(m.reasonText || '')}</textarea>
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-2">
+              <button type="button" data-close-modal ${m.submitting ? 'disabled' : ''} class="bg-surface-2 border border-line hover:bg-surface-3 text-slate-700 text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer disabled:opacity-60">
+                Cancel
+              </button>
+              <button type="submit" ${m.submitting ? 'disabled' : ''} class="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 text-inverse text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer disabled:opacity-60">
+                <i data-lucide="flag" class="w-3.5 h-3.5"></i>
+                <span>${m.submitting ? 'Submitting…' : 'Submit Report & Delete'}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      `;
+      if (window.lucide) window.lucide.createIcons();
+      return;
+    }
+
+    container.innerHTML = '';
   }
 
   function renderCommentsBlock(postId) {
@@ -315,16 +483,163 @@
     `;
   }
 
+  const POST_TYPE_META = {
+    ACADEMIC: { label: 'Course Q&A', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
+    CLUB_EVENT: { label: 'Club Activity', cls: 'bg-teal-50 text-teal-700 border-teal-200' },
+    GENERAL: { label: 'Campus Update', cls: 'bg-slate-100 text-slate-700 border-line' },
+  };
+
+  function renderPostCard(post) {
+    const meta = POST_TYPE_META[post.postType] || POST_TYPE_META.GENERAL;
+    const isReported = state.reportedPostIds.has(post.postId);
+    const authorName = post.author?.fullName || 'Almaarefa Student';
+    const ownPost = isOwnPost(post);
+    const isAdmin = state.user?.role === 'ADMIN';
+    const bookmarked = isPostBookmarked(post);
+
+    return `
+      <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5 space-y-3.5">
+        <div class="flex items-start justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-full bg-surface-2 text-slate-700 font-bold flex items-center justify-center text-sm border border-line shrink-0">
+              ${getInitials(authorName)}
+            </div>
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-x-1.5">
+                <h2 class="text-sm font-bold text-slate-900">${escapeHtml(authorName)}</h2>
+                ${post.author?.isVerified ? '<i data-lucide="check-circle-2" class="w-4 h-4 text-brand-600 icon-bold"></i>' : ''}
+                <span class="text-xs text-slate-500">@${escapeHtml(post.author?.username || 'student')}</span>
+              </div>
+              <p class="text-xs text-slate-500">
+                ${escapeHtml(post.author?.departmentName || 'Almaarefa University')} · ${formatShortDate(post.createdAt)}
+              </p>
+            </div>
+          </div>
+          <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0 ${meta.cls}">
+            ${meta.label}
+          </span>
+        </div>
+
+        <p class="text-sm text-slate-800 leading-relaxed whitespace-pre-line break-words">${escapeHtml(post.content)}</p>
+
+        ${
+          post.attachments?.length
+            ? `<ul class="space-y-2 pt-1">
+                ${post.attachments
+                  .map(
+                    (att) => `
+                  <li class="flex items-center justify-between gap-3 p-3 rounded-lg bg-surface-2 border border-line">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                      <i data-lucide="file-text" class="w-5 h-5 text-brand-600 icon-semibold shrink-0"></i>
+                      <div class="min-w-0">
+                        <div class="text-xs font-semibold text-slate-900 truncate">${escapeHtml(att.name)}</div>
+                        ${att.sizeBytes ? `<div class="text-[11px] text-slate-500">${(att.sizeBytes / 1024).toFixed(0)} KB</div>` : ''}
+                      </div>
+                    </div>
+                    <a href="${escapeHtml(att.url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-50 px-3 min-h-9 rounded-md transition-colors cursor-pointer">
+                      <i data-lucide="download" class="w-4 h-4"></i>
+                      <span>Open</span>
+                    </a>
+                  </li>
+                `
+                  )
+                  .join('')}
+              </ul>`
+            : ''
+        }
+
+        <div class="pt-2 border-t border-line flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+          <div class="flex items-center gap-1.5">
+            <button type="button" data-like-post="${post.postId}" ${state.busyIds.has(`like-${post.postId}`) ? 'disabled' : ''} class="inline-flex items-center gap-1.5 px-2.5 min-h-9 rounded-lg transition-colors cursor-pointer disabled:opacity-60 ${
+              post.stats?.hasLiked
+                ? 'text-rose-600 font-semibold hover:bg-rose-50'
+                : 'font-medium hover:text-slate-900 hover:bg-surface-2'
+            }">
+              <i data-lucide="heart" class="w-4 h-4 ${post.stats?.hasLiked ? 'fill-current' : ''}"></i>
+              <span>${pluralize(post.stats?.likesCount || 0, 'Like')}</span>
+            </button>
+            <button type="button" data-toggle-comments="${post.postId}" class="inline-flex items-center gap-1.5 font-medium px-2.5 min-h-9 rounded-lg hover:text-slate-900 hover:bg-surface-2 transition-colors cursor-pointer">
+              <i data-lucide="message-square" class="w-4 h-4"></i>
+              <span>${pluralize(post.stats?.commentsCount || 0, 'Reply', 'Replies')}</span>
+            </button>
+            <button type="button" data-toggle-bookmark="${post.postId}" aria-label="${bookmarked ? 'Remove bookmark' : 'Bookmark post'}" title="${bookmarked ? 'Saved' : 'Save post'}" ${state.busyIds.has(`bookmark-${post.postId}`) ? 'disabled' : ''} class="inline-flex items-center gap-1.5 px-2.5 min-h-9 rounded-lg transition-colors cursor-pointer disabled:opacity-60 ${
+              bookmarked
+                ? 'text-brand-700 font-semibold hover:bg-brand-50'
+                : 'font-medium hover:text-slate-900 hover:bg-surface-2'
+            }">
+              <i data-lucide="bookmark" class="w-4 h-4 ${bookmarked ? 'fill-current' : ''}"></i>
+              <span>${bookmarked ? 'Saved' : 'Save'}</span>
+            </button>
+          </div>
+          <div class="flex items-center gap-1.5">
+            ${
+              ownPost
+                ? `<button type="button" data-ask-delete-own-post="${post.postId}" class="inline-flex items-center gap-1.5 font-medium px-2.5 min-h-9 rounded-lg transition-colors cursor-pointer text-slate-500 hover:text-red-700 hover:bg-red-50">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                    <span>Delete</span>
+                  </button>`
+                : isAdmin
+                ? `<button type="button" data-ask-admin-delete-post="${post.postId}" class="inline-flex items-center gap-1.5 font-medium px-2.5 min-h-9 rounded-lg transition-colors cursor-pointer text-slate-500 hover:text-red-700 hover:bg-red-50">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                    <span>Delete</span>
+                  </button>`
+                : `<button type="button" data-report-post="${post.postId}" ${isReported || state.busyIds.has(`report-${post.postId}`) ? 'disabled' : ''} class="inline-flex items-center gap-1.5 font-medium px-2.5 min-h-9 rounded-lg transition-colors cursor-pointer disabled:opacity-60 text-slate-500 hover:text-red-700 hover:bg-red-50">
+                    <i data-lucide="flag" class="w-3.5 h-3.5"></i>
+                    <span>${isReported ? 'Reported' : 'Report'}</span>
+                  </button>`
+            }
+          </div>
+        </div>
+
+        ${renderCommentsBlock(post.postId)}
+      </div>
+    `;
+  }
+
+  function renderBookmarksSection() {
+    return `
+      <div class="space-y-5">
+        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 flex items-center justify-between gap-4">
+          <div>
+            <h1 class="text-xl font-bold text-slate-900">Saved Bookmarks</h1>
+            <p class="text-sm text-slate-600 mt-1">Posts you have bookmarked for quick access, newest first.</p>
+          </div>
+          <span class="text-xs font-semibold text-brand-700 bg-brand-50 border border-line px-3 py-1 rounded-full shrink-0">
+            ${pluralize(state.bookmarks.length, 'saved post')}
+          </span>
+        </div>
+
+        ${
+          state.bookmarksLoading
+            ? `<div class="bg-surface-1 rounded-2xl border border-line p-8 text-center text-xs text-slate-500">Loading your bookmarks…</div>`
+            : state.bookmarksError
+            ? `<div class="bg-surface-1 rounded-2xl border border-red-200 p-8 text-center space-y-3">
+                <i data-lucide="alert-circle" class="w-7 h-7 text-red-600 mx-auto"></i>
+                <p class="text-sm font-semibold text-slate-900">Unable to load bookmarks</p>
+                <p class="text-xs text-slate-600">${escapeHtml(state.bookmarksError)}</p>
+                <button type="button" id="retry-bookmarks-btn" class="bg-brand-700 hover:bg-brand-800 text-inverse text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer">Retry</button>
+              </div>`
+            : state.bookmarks.length === 0
+            ? `<div class="bg-surface-1 rounded-2xl border border-dashed border-line p-10 text-center space-y-2.5">
+                <i data-lucide="bookmark" class="w-8 h-8 text-slate-400 mx-auto"></i>
+                <p class="text-sm font-semibold text-slate-900">No saved posts yet</p>
+                <p class="text-xs text-slate-600">Tap the Save icon on any post in the Campus Feed to bookmark it here.</p>
+                <button type="button" data-nav-section="feed" class="mt-2 inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 text-inverse text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer">
+                  Browse Campus Feed
+                </button>
+              </div>`
+            : `<div class="space-y-4">
+                ${state.bookmarks.map((post) => renderPostCard(post)).join('')}
+              </div>`
+        }
+      </div>
+    `;
+  }
+
   function renderFeedSection() {
     const { user } = state;
     const fullName = user.profile?.fullName || user.universityEmail;
     const firstName = fullName.split(' ')[0];
-
-    const typeMeta = {
-      ACADEMIC: { label: 'Course Q&A', cls: 'bg-blue-50 text-blue-700 border-blue-200' },
-      CLUB_EVENT: { label: 'Club Activity', cls: 'bg-teal-50 text-teal-700 border-teal-200' },
-      GENERAL: { label: 'Campus Update', cls: 'bg-slate-100 text-slate-700 border-line' },
-    };
 
     const tabs = [
       { id: 'ALL', label: 'All Activity' },
@@ -435,88 +750,7 @@
                     <p class="text-sm font-semibold text-slate-900">No posts match this view</p>
                     <p class="text-xs text-slate-600">Try clearing the filter or search, or start a new discussion above.</p>
                   </div>`
-                : state.posts
-                    .map((post) => {
-                      const meta = typeMeta[post.postType] || typeMeta.GENERAL;
-                      const isReported = state.reportedPostIds.has(post.postId);
-                      const authorName = post.author?.fullName || 'Almaarefa Student';
-                      return `
-                        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5 space-y-3.5">
-                          <div class="flex items-start justify-between gap-3">
-                            <div class="flex items-center gap-3 min-w-0">
-                              <div class="w-10 h-10 rounded-full bg-surface-2 text-slate-700 font-bold flex items-center justify-center text-sm border border-line shrink-0">
-                                ${getInitials(authorName)}
-                              </div>
-                              <div class="min-w-0">
-                                <div class="flex flex-wrap items-center gap-x-1.5">
-                                  <h2 class="text-sm font-bold text-slate-900">${escapeHtml(authorName)}</h2>
-                                  ${post.author?.isVerified ? '<i data-lucide="check-circle-2" class="w-4 h-4 text-brand-600 icon-bold"></i>' : ''}
-                                  <span class="text-xs text-slate-500">@${escapeHtml(post.author?.username || 'student')}</span>
-                                </div>
-                                <p class="text-xs text-slate-500">
-                                  ${escapeHtml(post.author?.departmentName || 'Almaarefa University')} · ${formatShortDate(post.createdAt)}
-                                </p>
-                              </div>
-                            </div>
-                            <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0 ${meta.cls}">
-                              ${meta.label}
-                            </span>
-                          </div>
-
-                          <p class="text-sm text-slate-800 leading-relaxed whitespace-pre-line break-words">${escapeHtml(post.content)}</p>
-
-                          ${
-                            post.attachments?.length
-                              ? `<ul class="space-y-2 pt-1">
-                                  ${post.attachments
-                                    .map(
-                                      (att) => `
-                                    <li class="flex items-center justify-between gap-3 p-3 rounded-lg bg-surface-2 border border-line">
-                                      <div class="flex items-center gap-2.5 min-w-0">
-                                        <i data-lucide="file-text" class="w-5 h-5 text-brand-600 icon-semibold shrink-0"></i>
-                                        <div class="min-w-0">
-                                          <div class="text-xs font-semibold text-slate-900 truncate">${escapeHtml(att.name)}</div>
-                                          ${att.sizeBytes ? `<div class="text-[11px] text-slate-500">${(att.sizeBytes / 1024).toFixed(0)} KB</div>` : ''}
-                                        </div>
-                                      </div>
-                                      <a href="${escapeHtml(att.url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-50 px-3 min-h-9 rounded-md transition-colors cursor-pointer">
-                                        <i data-lucide="download" class="w-4 h-4"></i>
-                                        <span>Open</span>
-                                      </a>
-                                    </li>
-                                  `
-                                    )
-                                    .join('')}
-                                </ul>`
-                              : ''
-                          }
-
-                          <div class="pt-2 border-t border-line flex items-center justify-between gap-2 text-xs text-slate-600">
-                            <div class="flex items-center gap-2">
-                              <button type="button" data-like-post="${post.postId}" ${state.busyIds.has(`like-${post.postId}`) ? 'disabled' : ''} class="inline-flex items-center gap-1.5 px-2.5 min-h-9 rounded-lg transition-colors cursor-pointer disabled:opacity-60 ${
-                                post.stats?.hasLiked
-                                  ? 'text-rose-600 font-semibold hover:bg-rose-50'
-                                  : 'font-medium hover:text-slate-900 hover:bg-surface-2'
-                              }">
-                                <i data-lucide="heart" class="w-4 h-4"></i>
-                                <span>${pluralize(post.stats?.likesCount || 0, 'Like')}</span>
-                              </button>
-                              <button type="button" data-toggle-comments="${post.postId}" class="inline-flex items-center gap-1.5 font-medium px-2.5 min-h-9 rounded-lg hover:text-slate-900 hover:bg-surface-2 transition-colors cursor-pointer">
-                                <i data-lucide="message-square" class="w-4 h-4"></i>
-                                <span>${pluralize(post.stats?.commentsCount || 0, 'Reply', 'Replies')}</span>
-                              </button>
-                            </div>
-                            <button type="button" data-report-post="${post.postId}" ${isReported || state.busyIds.has(`report-${post.postId}`) ? 'disabled' : ''} class="inline-flex items-center gap-1.5 font-medium px-2.5 min-h-9 rounded-lg transition-colors cursor-pointer disabled:opacity-60 text-slate-500 hover:text-red-700 hover:bg-red-50">
-                              <i data-lucide="flag" class="w-3.5 h-3.5"></i>
-                              <span>${isReported ? 'Reported' : 'Report'}</span>
-                            </button>
-                          </div>
-
-                          ${renderCommentsBlock(post.postId)}
-                        </div>
-                      `;
-                    })
-                    .join('')
+                : state.posts.map((post) => renderPostCard(post)).join('')
             }
           </div>
         </div>
@@ -545,13 +779,23 @@
                           <h3 class="text-xs font-semibold text-slate-900 mt-1 truncate">${escapeHtml(g.courseName || g.title)}</h3>
                           <p class="text-[11px] text-slate-500">${escapeHtml(g.semester || '')} · ${pluralize(g.membersCount || 0, 'student')}</p>
                         </div>
-                        <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-md border text-xs px-3 min-h-9 shrink-0 cursor-pointer disabled:opacity-60 ${
-                          g.isMember
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                            : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
-                        }">
-                          ${g.isMember ? 'Joined' : 'Join'}
-                        </button>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                          ${
+                            g.isMember
+                              ? `<button type="button" data-open-chat="course" data-room-id="${g.groupId}" title="Open course chat" class="inline-flex items-center justify-center gap-1 font-semibold rounded-md border border-line bg-surface-1 hover:bg-brand-50 text-brand-700 text-xs px-2.5 min-h-9 cursor-pointer">
+                                  <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
+                                  <span>Chat</span>
+                                </button>`
+                              : ''
+                          }
+                          <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-md border text-xs px-3 min-h-9 shrink-0 cursor-pointer disabled:opacity-60 ${
+                            g.isMember
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
+                          }">
+                            ${g.isMember ? 'Joined' : 'Join'}
+                          </button>
+                        </div>
                       </li>
                     `
                       )
@@ -577,7 +821,7 @@
                       .map(
                         (ev) => `
                       <li class="p-3.5 rounded-lg bg-surface-2 border border-line space-y-1.5">
-                        <div class="text-[11px] font-semibold text-brand-700">${escapeHtml(ev.club?.name || ev.clubName || 'Campus Club')}</div>
+                        <div class="text-[11px] font-semibold text-brand-700">${escapeHtml(getEventOwnerLabel(ev))}</div>
                         <h3 class="text-xs font-bold text-slate-900">${escapeHtml(ev.title)}</h3>
                         <div class="flex items-center gap-1.5 text-[11px] text-slate-600">
                           <i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-500"></i>
@@ -632,15 +876,28 @@
                       <h2 class="text-base font-bold text-slate-900 mt-2">${escapeHtml(g.title)}</h2>
                       <p class="text-sm text-slate-600 mt-1">${escapeHtml(g.description || '')}</p>
                     </div>
-                    <div class="pt-3 border-t border-line flex items-center justify-between gap-2">
+                    <div class="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-2">
                       <span class="text-xs text-slate-600"><strong class="text-slate-900">${g.membersCount || 0}</strong> verified students enrolled</span>
-                      <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-sm px-4 min-h-11 cursor-pointer disabled:opacity-60 ${
-                        g.isMember
-                          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                          : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
-                      }">
-                        ${g.isMember ? 'Joined' : 'Join class group'}
-                      </button>
+                      <div class="flex items-center gap-2">
+                        ${
+                          g.isMember
+                            ? `<button type="button" data-open-chat="course" data-room-id="${g.groupId}" class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 text-sm px-3.5 min-h-11 cursor-pointer">
+                                <i data-lucide="message-circle" class="w-4 h-4"></i>
+                                <span>Open Chat</span>
+                              </button>`
+                            : `<span class="text-xs text-slate-500 inline-flex items-center gap-1 px-2" title="Join this course group to unlock chat">
+                                <i data-lucide="lock" class="w-3.5 h-3.5"></i>
+                                <span>Enroll for chat</span>
+                              </span>`
+                        }
+                        <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-sm px-4 min-h-11 cursor-pointer disabled:opacity-60 ${
+                          g.isMember
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
+                        }">
+                          ${g.isMember ? 'Joined' : 'Join class group'}
+                        </button>
+                      </div>
                     </div>
                   </li>
                 `
@@ -732,11 +989,24 @@
                         <h2 class="text-base font-bold text-slate-900 mt-2">${escapeHtml(c.name)}</h2>
                         <p class="text-sm text-slate-600 mt-1">${escapeHtml(c.description || '')}</p>
                       </div>
-                      <div class="pt-3 border-t border-line flex items-center justify-between gap-2">
+                      <div class="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-2">
                         <span class="text-xs text-slate-600">${pluralize(c.membersCount || 0, 'member')}</span>
-                        <button type="button" data-toggle-club="${c.clubId}" ${state.busyIds.has(`club-${c.clubId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-xs px-3 min-h-9 cursor-pointer disabled:opacity-60 ${btnMeta.cls}">
-                          ${btnMeta.label}
-                        </button>
+                        <div class="flex items-center gap-2">
+                          ${
+                            (c.membershipStatus || (c.isMember ? 'ACTIVE' : 'NONE')) === 'ACTIVE'
+                              ? `<button type="button" data-open-chat="club" data-room-id="${c.clubId}" class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs px-3 min-h-9 cursor-pointer">
+                                  <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
+                                  <span>Open Chat</span>
+                                </button>`
+                              : `<span class="text-[11px] text-slate-500 inline-flex items-center gap-1" title="Active club members can access club chat">
+                                  <i data-lucide="lock" class="w-3 h-3"></i>
+                                  <span>Members chat</span>
+                                </span>`
+                          }
+                          <button type="button" data-toggle-club="${c.clubId}" ${state.busyIds.has(`club-${c.clubId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-xs px-3 min-h-9 cursor-pointer disabled:opacity-60 ${btnMeta.cls}">
+                            ${btnMeta.label}
+                          </button>
+                        </div>
                       </div>
                     </li>
                   `;
@@ -748,13 +1018,238 @@
     `;
   }
 
+  function renderChatMessageItems(messages) {
+    const myId = getCurrentUserId();
+    if (!messages.length) {
+      return `
+        <div class="py-12 text-center space-y-2">
+          <i data-lucide="message-circle" class="w-8 h-8 text-slate-400 mx-auto"></i>
+          <p class="text-sm font-semibold text-slate-900">No messages yet</p>
+          <p class="text-xs text-slate-600">Start the conversation with your peers below.</p>
+        </div>
+      `;
+    }
+
+    return messages
+      .map((msg) => {
+        const isMine = msg.senderId === myId || msg.sender?.userId === myId;
+        const senderName = msg.sender?.fullName || 'Student';
+        return `
+          <div class="flex ${isMine ? 'justify-end' : 'justify-start'}">
+            <div class="max-w-[82%] sm:max-w-[72%] space-y-1">
+              <div class="flex items-center gap-2 text-[11px] text-slate-500 ${isMine ? 'justify-end' : 'justify-start'}">
+                <span class="font-semibold text-slate-700">${escapeHtml(isMine ? 'You' : senderName)}</span>
+                <span>${formatTimeShort(msg.createdAt)}</span>
+              </div>
+              <div class="px-3.5 py-2.5 rounded-2xl text-sm whitespace-pre-wrap break-words ${
+                isMine
+                  ? 'bg-brand-700 text-inverse rounded-te-sm'
+                  : 'bg-surface-2 border border-line text-slate-800 rounded-ts-sm'
+              }">${escapeHtml(msg.content)}</div>
+            </div>
+          </div>
+        `;
+      })
+      .join('');
+  }
+
+  function renderChatSection() {
+    const { chat } = state;
+    const backTarget = chat.roomType === 'club' ? 'clubs' : 'courses';
+    const backLabel = chat.roomType === 'club' ? 'Back to Clubs' : 'Back to Course Groups';
+    const statusBadge =
+      chat.status === 'live'
+        ? '<span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200"><span class="w-1.5 h-1.5 rounded-full bg-emerald-500"></span>Live</span>'
+        : chat.status === 'connecting' || chat.status === 'reconnecting'
+        ? '<span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">Connecting…</span>'
+        : '<span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-line">Offline</span>';
+
+    return `
+      <div class="space-y-4">
+        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-4 sm:p-5 flex flex-wrap items-center justify-between gap-3">
+          <div class="flex items-center gap-3 min-w-0">
+            <button type="button" data-close-chat="${backTarget}" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-brand-700 bg-surface-2 hover:bg-brand-50 border border-line px-3 min-h-9 rounded-lg cursor-pointer shrink-0">
+              <i data-lucide="arrow-left" class="w-4 h-4"></i>
+              <span>${backLabel}</span>
+            </button>
+            <div class="min-w-0">
+              <h1 class="text-base sm:text-lg font-bold text-slate-900 truncate">
+                ${escapeHtml(chat.room?.title || (chat.roomType === 'club' ? 'Club Chat' : 'Course Chat'))}
+              </h1>
+              <p class="text-xs text-slate-500 truncate">
+                ${
+                  chat.room
+                    ? `${escapeHtml(chat.room.subtitle || '')} · ${pluralize(chat.room.membersCount || 0, 'member')}`
+                    : chat.roomType === 'club'
+                    ? 'Members-only club discussion'
+                    : 'Enrolled students course discussion'
+                }
+              </p>
+            </div>
+          </div>
+          ${!chat.error && !chat.loading ? statusBadge : ''}
+        </div>
+
+        ${
+          chat.loading
+            ? `<div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-8 text-center space-y-3">
+                <div class="w-6 h-6 border-2 border-brand-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
+                <p class="text-sm text-slate-600">Loading chat messages…</p>
+              </div>`
+            : chat.error
+            ? `<div class="bg-surface-1 rounded-2xl border border-red-200 shadow-sm p-8 text-center space-y-3">
+                <i data-lucide="${chat.errorCode === 'NOT_ENROLLED' || chat.errorCode === 'NOT_CLUB_MEMBER' ? 'lock' : 'alert-circle'}" class="w-8 h-8 text-red-600 mx-auto"></i>
+                <h2 class="text-base font-bold text-slate-900">Unable to open chat</h2>
+                <p class="text-sm text-slate-600 max-w-md mx-auto">${escapeHtml(chat.error)}</p>
+                <div class="flex items-center justify-center gap-2 pt-1">
+                  <button type="button" data-close-chat="${backTarget}" class="bg-surface-2 border border-line hover:bg-surface-3 text-slate-700 text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer">
+                    ${backLabel}
+                  </button>
+                  <button type="button" id="retry-chat-btn" class="bg-brand-700 hover:bg-brand-800 text-inverse text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer">
+                    Retry
+                  </button>
+                </div>
+              </div>`
+            : `<div class="bg-surface-1 rounded-2xl border border-line shadow-sm flex flex-col h-[65dvh] min-h-[420px]">
+                <div id="chat-messages-list" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
+                  ${renderChatMessageItems(chat.messages)}
+                </div>
+                <form id="chat-message-form" class="p-3 sm:p-4 border-t border-line flex items-center gap-2">
+                  <label for="chat-message-input" class="sr-only">Write a chat message</label>
+                  <input
+                    id="chat-message-input"
+                    type="text"
+                    maxlength="4000"
+                    autocomplete="off"
+                    value="${escapeHtml(chat.draft || '')}"
+                    placeholder="Message ${escapeHtml(chat.room?.title || 'this room')}…"
+                    class="flex-1 text-sm bg-surface-2 border border-line rounded-lg px-3.5 py-2.5 focus:bg-surface-1 focus:border-brand-500 outline-none"
+                  />
+                  <button
+                    type="submit"
+                    id="chat-send-btn"
+                    ${chat.sending ? 'disabled' : ''}
+                    class="inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-inverse text-sm font-semibold px-4 min-h-10 rounded-lg cursor-pointer shrink-0"
+                  >
+                    <i data-lucide="send" class="w-4 h-4"></i>
+                    <span>${chat.sending ? 'Sending…' : 'Send'}</span>
+                  </button>
+                </form>
+              </div>`
+        }
+      </div>
+    `;
+  }
+
   function renderCalendarSection() {
+    const enrolledCourses = state.classGroups.filter((g) => g.isMember);
+    const manageableClubs = state.clubs.filter(
+      (c) => c.canManage || state.user?.role === 'ADMIN'
+    );
+    const draft = state.eventDraft || {
+      title: '',
+      location: '',
+      date: getTodayDateValue(),
+      startTime: '10:00',
+      endTime: '11:30',
+      target: '',
+      description: '',
+    };
+
     return `
       <div class="space-y-5">
-        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6">
-          <h1 class="text-xl font-bold text-slate-900">Campus Event Calendar</h1>
-          <p class="text-sm text-slate-600 mt-1">Every upcoming Almaarefa University workshop, club activity, and seminar in one place.</p>
+        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 class="text-xl font-bold text-slate-900">Campus Event Calendar</h1>
+            <p class="text-sm text-slate-600 mt-1">Every upcoming Almaarefa University workshop, club activity, and seminar in one place.</p>
+          </div>
+          <button type="button" id="toggle-event-form-btn" class="inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 text-inverse text-sm font-semibold px-4 min-h-11 rounded-lg cursor-pointer shrink-0">
+            <i data-lucide="${state.showEventForm ? 'x' : 'plus'}" class="w-4 h-4"></i>
+            <span>${state.showEventForm ? 'Cancel' : 'Create Event'}</span>
+          </button>
         </div>
+
+        ${
+          state.showEventForm
+            ? `
+          <form id="create-event-form" novalidate class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 space-y-4">
+            <h2 class="text-base font-bold text-slate-900">Schedule a New Event</h2>
+            ${
+              state.eventFormError
+                ? `<div role="alert" class="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">${escapeHtml(state.eventFormError)}</div>`
+                : ''
+            }
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label for="event-title" class="block text-xs font-semibold text-slate-700 mb-1">Event Title <span class="text-red-600">*</span></label>
+                <input id="event-title" type="text" required minlength="2" maxlength="200" value="${escapeHtml(draft.title)}" placeholder="e.g., CS312 Midterm Review Session" class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 focus:border-brand-500 outline-none" />
+              </div>
+              <div>
+                <label for="event-location" class="block text-xs font-semibold text-slate-700 mb-1">Location (optional)</label>
+                <input id="event-location" type="text" maxlength="255" value="${escapeHtml(draft.location)}" placeholder="e.g., Auditorium Hall B or Online" class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 focus:border-brand-500 outline-none" />
+              </div>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+              <div>
+                <label for="event-date" class="block text-xs font-semibold text-slate-700 mb-1">Date <span class="text-red-600">*</span></label>
+                <input id="event-date" type="date" required value="${escapeHtml(draft.date)}" class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 focus:border-brand-500 outline-none" />
+              </div>
+              <div>
+                <label for="event-start-time" class="block text-xs font-semibold text-slate-700 mb-1">Start Time <span class="text-red-600">*</span></label>
+                <input id="event-start-time" type="time" required value="${escapeHtml(draft.startTime)}" class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 focus:border-brand-500 outline-none" />
+              </div>
+              <div>
+                <label for="event-end-time" class="block text-xs font-semibold text-slate-700 mb-1">End Time <span class="text-red-600">*</span></label>
+                <input id="event-end-time" type="time" required value="${escapeHtml(draft.endTime)}" class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 focus:border-brand-500 outline-none" />
+              </div>
+            </div>
+            <div>
+              <label for="event-target" class="block text-xs font-semibold text-slate-700 mb-1">Course or Club (optional)</label>
+              <select id="event-target" class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 focus:border-brand-500 outline-none">
+                <option value="" ${draft.target === '' ? 'selected' : ''}>General Campus Event</option>
+                ${
+                  enrolledCourses.length
+                    ? `<optgroup label="My Course Groups">
+                        ${enrolledCourses
+                          .map(
+                            (g) =>
+                              `<option value="course:${escapeHtml(g.groupId)}" ${draft.target === `course:${g.groupId}` ? 'selected' : ''}>${escapeHtml(g.title)}</option>`
+                          )
+                          .join('')}
+                      </optgroup>`
+                    : ''
+                }
+                ${
+                  manageableClubs.length
+                    ? `<optgroup label="Clubs You Manage">
+                        ${manageableClubs
+                          .map(
+                            (c) =>
+                              `<option value="club:${escapeHtml(c.clubId)}" ${draft.target === `club:${c.clubId}` ? 'selected' : ''}>${escapeHtml(c.name)}</option>`
+                          )
+                          .join('')}
+                      </optgroup>`
+                    : ''
+                }
+              </select>
+            </div>
+            <div>
+              <label for="event-description" class="block text-xs font-semibold text-slate-700 mb-1">Description (optional)</label>
+              <textarea id="event-description" rows="3" maxlength="3000" placeholder="Add agenda details, topics covered, or notes for attendees…" class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 focus:border-brand-500 outline-none">${escapeHtml(draft.description)}</textarea>
+            </div>
+            <div class="flex items-center justify-end gap-2">
+              <button type="button" id="cancel-event-form-btn" class="bg-surface-2 border border-line hover:bg-surface-3 text-slate-700 text-sm font-semibold px-4 min-h-10 rounded-lg cursor-pointer">
+                Cancel
+              </button>
+              <button type="submit" ${state.isSubmittingEvent ? 'disabled' : ''} class="bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-inverse text-sm font-semibold px-4 min-h-10 rounded-lg cursor-pointer">
+                ${state.isSubmittingEvent ? 'Creating…' : 'Publish Event'}
+              </button>
+            </div>
+          </form>
+        `
+            : ''
+        }
+
         ${
           state.events.length === 0
             ? `<div class="bg-surface-1 rounded-2xl border border-dashed border-line p-10 text-center text-sm text-slate-600">No upcoming campus events.</div>`
@@ -764,12 +1259,12 @@
                     (ev) => `
                   <li class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                     <div class="space-y-1.5">
-                      <span class="text-xs font-bold text-brand-700">${escapeHtml(ev.club?.name || ev.clubName || 'Campus Club')}</span>
+                      <span class="text-xs font-bold text-brand-700">${escapeHtml(getEventOwnerLabel(ev))}</span>
                       <h2 class="text-base font-bold text-slate-900">${escapeHtml(ev.title)}</h2>
-                      <p class="text-sm text-slate-600">${escapeHtml(ev.description)}</p>
+                      ${ev.description ? `<p class="text-sm text-slate-600">${escapeHtml(ev.description)}</p>` : ''}
                       <div class="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-slate-600">
-                        <span>${formatEventDate(ev.startTime)}</span>
-                        <span>· ${escapeHtml(ev.location)}</span>
+                        <span>${formatEventDate(ev.startTime)} – ${formatTimeShort(ev.endTime)}</span>
+                        ${ev.location ? `<span>· ${escapeHtml(ev.location)}</span>` : ''}
                         <span>· ${ev.rsvpCount || 0} going</span>
                       </div>
                     </div>
@@ -987,6 +1482,138 @@
     `;
   }
 
+  function findPostById(postId) {
+    return (
+      state.posts.find((p) => p.postId === postId) ||
+      state.bookmarks.find((p) => p.postId === postId) ||
+      null
+    );
+  }
+
+  function syncPostInLists(postId, updater) {
+    state.posts = state.posts.map((p) => (p.postId === postId ? updater(p) : p));
+    state.bookmarks = state.bookmarks.map((p) =>
+      p.postId === postId ? updater(p) : p
+    );
+  }
+
+  function removePostFromState(postId) {
+    state.posts = state.posts.filter((p) => p.postId !== postId);
+    state.bookmarks = state.bookmarks.filter((p) => p.postId !== postId);
+    state.adminReports = state.adminReports.filter((r) => r.postId !== postId);
+    delete state.expandedComments[postId];
+  }
+
+  function scrollChatToBottom() {
+    requestAnimationFrame(() => {
+      const list = document.getElementById('chat-messages-list');
+      if (list) list.scrollTop = list.scrollHeight;
+    });
+  }
+
+  function appendChatMessage(msg) {
+    if (!msg || !msg.messageId) return;
+    if (
+      state.activeSection !== 'chat' ||
+      state.chat.roomId !== msg.roomId ||
+      state.chat.roomType !== msg.roomType
+    ) {
+      return;
+    }
+    if (state.chat.messages.some((m) => m.messageId === msg.messageId)) {
+      return;
+    }
+    state.chat.messages = [...state.chat.messages, msg];
+    const listEl = document.getElementById('chat-messages-list');
+    if (listEl) {
+      listEl.innerHTML = renderChatMessageItems(state.chat.messages);
+      if (window.lucide) window.lucide.createIcons();
+      scrollChatToBottom();
+    } else {
+      renderShell();
+      scrollChatToBottom();
+    }
+  }
+
+  async function openChat(roomType, roomId) {
+    closeChatStream();
+    state.activeSection = 'chat';
+    state.chat = {
+      roomType,
+      roomId,
+      room: null,
+      messages: [],
+      loading: true,
+      error: null,
+      errorCode: null,
+      draft: '',
+      sending: false,
+      status: 'connecting',
+    };
+    const nextUrl = `index.html?tab=chat&roomType=${encodeURIComponent(roomType)}&roomId=${encodeURIComponent(roomId)}`;
+    window.history.replaceState(null, '', nextUrl);
+    renderShell();
+    window.scrollTo({ top: 0 });
+
+    if (!roomType || !roomId) {
+      state.chat.loading = false;
+      state.chat.error = 'Missing chat room details. Please select a course or club first.';
+      renderShell();
+      return;
+    }
+
+    try {
+      const data = await window.DataService.getChatMessages(roomType, roomId);
+      if (state.activeSection !== 'chat' || state.chat.roomId !== roomId) return;
+      state.chat.room = data.room || null;
+      state.chat.messages = Array.isArray(data.messages) ? data.messages : [];
+      state.chat.loading = false;
+      state.chat.error = null;
+      state.chat.errorCode = null;
+      renderShell();
+      scrollChatToBottom();
+
+      chatSubscription = window.DataService.subscribeToChat(roomType, roomId, {
+        onMessage: (msg) => appendChatMessage(msg),
+        onStatus: (status) => {
+          if (state.activeSection !== 'chat' || state.chat.roomId !== roomId) return;
+          if (state.chat.status !== status) {
+            state.chat.status = status;
+            // Only update status without losing focus in chat input
+            const inputEl = document.getElementById('chat-message-input');
+            const wasFocused = document.activeElement === inputEl;
+            if (!wasFocused) renderShell();
+          }
+        },
+        onError: () => {
+          state.chat.status = 'disconnected';
+        },
+      });
+    } catch (err) {
+      if (state.activeSection !== 'chat' || state.chat.roomId !== roomId) return;
+      state.chat.loading = false;
+      state.chat.error = err?.message || 'Unable to load chat messages.';
+      state.chat.errorCode = err?.code || null;
+      state.chat.status = 'disconnected';
+      renderShell();
+    }
+  }
+
+  async function loadBookmarksOnly() {
+    state.bookmarksLoading = true;
+    state.bookmarksError = null;
+    renderShell();
+    try {
+      const res = await window.DataService.getBookmarks();
+      state.bookmarks = res.posts || [];
+    } catch (err) {
+      state.bookmarksError = err?.message || 'Failed to load saved bookmarks.';
+    } finally {
+      state.bookmarksLoading = false;
+      renderShell();
+    }
+  }
+
   async function loadFeedOnly() {
     state.feedLoading = true;
     renderShell();
@@ -1028,6 +1655,7 @@
     try {
       const requests = [
         window.DataService.getPosts({ feedType: 'all' }),
+        window.DataService.getBookmarks(),
         window.DataService.getClassGroups(),
         window.DataService.getClubs(),
         window.DataService.getEvents(),
@@ -1040,10 +1668,19 @@
         );
       }
 
-      const [postsRes, groups, clubs, events, verStatus, adminReports, adminVerifications] =
-        await Promise.all(requests);
+      const [
+        postsRes,
+        bookmarksRes,
+        groups,
+        clubs,
+        events,
+        verStatus,
+        adminReports,
+        adminVerifications,
+      ] = await Promise.all(requests);
 
       state.posts = postsRes.posts || [];
+      state.bookmarks = bookmarksRes.posts || [];
       state.classGroups = groups || [];
       state.clubs = clubs || [];
       state.events = events || [];
@@ -1056,6 +1693,15 @@
       state.isBootstrapping = false;
       renderShell();
     }
+
+    if (
+      !state.loadError &&
+      state.activeSection === 'chat' &&
+      state.chat.roomType &&
+      state.chat.roomId
+    ) {
+      openChat(state.chat.roomType, state.chat.roomId);
+    }
   }
 
   // Global search handler
@@ -1064,11 +1710,27 @@
     if (searchTimer) clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       if (state.activeSection !== 'feed') {
+        closeChatStream();
         state.activeSection = 'feed';
       }
       loadFeedOnly();
     }, 300);
   });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      if (state.deleteOwnPostModal && !state.deleteOwnPostModal.submitting) {
+        state.deleteOwnPostModal = null;
+        renderModal();
+      }
+      if (state.adminDeleteModal && !state.adminDeleteModal.submitting) {
+        state.adminDeleteModal = null;
+        renderModal();
+      }
+    }
+  });
+
+  window.addEventListener('beforeunload', closeChatStream);
 
   // Event delegation
   document.addEventListener('click', async (e) => {
@@ -1077,19 +1739,68 @@
       return;
     }
 
+    if (e.target.closest('#retry-bookmarks-btn')) {
+      loadBookmarksOnly();
+      return;
+    }
+
+    if (e.target.closest('#retry-chat-btn')) {
+      openChat(state.chat.roomType, state.chat.roomId);
+      return;
+    }
+
+    if (
+      e.target.closest('[data-close-modal]') ||
+      e.target.hasAttribute?.('data-modal-backdrop')
+    ) {
+      if (state.deleteOwnPostModal && !state.deleteOwnPostModal.submitting) {
+        state.deleteOwnPostModal = null;
+        renderModal();
+      }
+      if (state.adminDeleteModal && !state.adminDeleteModal.submitting) {
+        state.adminDeleteModal = null;
+        renderModal();
+      }
+      return;
+    }
+
     if (e.target.closest('#logout-btn') || e.target.closest('#trust-logout-btn')) {
+      closeChatStream();
       await window.AuthService.logout();
+      return;
+    }
+
+    const closeChatBtn = e.target.closest('[data-close-chat]');
+    if (closeChatBtn) {
+      const target = closeChatBtn.getAttribute('data-close-chat') || 'courses';
+      closeChatStream();
+      state.activeSection = target;
+      window.history.replaceState(null, '', `index.html?tab=${target}`);
+      renderShell();
+      window.scrollTo({ top: 0 });
+      return;
+    }
+
+    const openChatBtn = e.target.closest('[data-open-chat]');
+    if (openChatBtn) {
+      const roomType = openChatBtn.getAttribute('data-open-chat');
+      const roomId = openChatBtn.getAttribute('data-room-id');
+      await openChat(roomType, roomId);
       return;
     }
 
     const navBtn = e.target.closest('[data-nav-section]');
     if (navBtn) {
       const section = navBtn.getAttribute('data-nav-section');
+      closeChatStream();
       state.activeSection = section;
       const nextUrl = section === 'feed' ? 'index.html' : `index.html?tab=${section}`;
       window.history.replaceState(null, '', nextUrl);
       renderShell();
       window.scrollTo({ top: 0 });
+      if (section === 'bookmarks') {
+        loadBookmarksOnly();
+      }
       return;
     }
 
@@ -1115,24 +1826,118 @@
       renderShell();
       try {
         const res = await window.DataService.togglePostLike(postId);
-        state.posts = state.posts.map((p) =>
-          p.postId === postId
-            ? {
-                ...p,
-                stats: {
-                  ...p.stats,
-                  hasLiked: Boolean(res.hasLiked),
-                  likesCount: Number(res.likesCount ?? p.stats?.likesCount ?? 0),
-                },
-              }
-            : p
-        );
+        syncPostInLists(postId, (p) => ({
+          ...p,
+          stats: {
+            ...p.stats,
+            hasLiked: Boolean(res.hasLiked),
+            likesCount: Number(res.likesCount ?? p.stats?.likesCount ?? 0),
+          },
+        }));
       } catch (err) {
         showToast(err?.message || 'Unable to update reaction.', true);
       } finally {
         state.busyIds.delete(busyKey);
         renderShell();
       }
+      return;
+    }
+
+    const bookmarkBtn = e.target.closest('[data-toggle-bookmark]');
+    if (bookmarkBtn) {
+      const postId = bookmarkBtn.getAttribute('data-toggle-bookmark');
+      const post = findPostById(postId);
+      if (!post) return;
+      const busyKey = `bookmark-${postId}`;
+      if (state.busyIds.has(busyKey)) return;
+      const wasBookmarked = isPostBookmarked(post);
+      state.busyIds.add(busyKey);
+      renderShell();
+      try {
+        if (wasBookmarked) {
+          await window.DataService.removeBookmark(postId);
+          syncPostInLists(postId, (p) => ({
+            ...p,
+            isBookmarked: false,
+            stats: { ...p.stats, hasBookmarked: false },
+          }));
+          state.bookmarks = state.bookmarks.filter((b) => b.postId !== postId);
+          showToast('Removed from bookmarks.');
+        } else {
+          const res = await window.DataService.addBookmark(postId);
+          const savedPost = {
+            ...post,
+            isBookmarked: true,
+            bookmarkedAt: res?.bookmarkedAt || new Date().toISOString(),
+            stats: { ...post.stats, hasBookmarked: true },
+          };
+          syncPostInLists(postId, (p) => ({
+            ...p,
+            isBookmarked: true,
+            stats: { ...p.stats, hasBookmarked: true },
+          }));
+          state.bookmarks = [
+            savedPost,
+            ...state.bookmarks.filter((b) => b.postId !== postId),
+          ];
+          showToast('Post saved to Bookmarks.');
+        }
+      } catch (err) {
+        showToast(err?.message || 'Unable to update bookmark.', true);
+      } finally {
+        state.busyIds.delete(busyKey);
+        renderShell();
+      }
+      return;
+    }
+
+    const askDeleteOwnBtn = e.target.closest('[data-ask-delete-own-post]');
+    if (askDeleteOwnBtn) {
+      const postId = askDeleteOwnBtn.getAttribute('data-ask-delete-own-post');
+      const post = findPostById(postId);
+      if (!post || !isOwnPost(post)) return;
+      state.deleteOwnPostModal = {
+        postId,
+        preview: (post.content || '').slice(0, 180),
+        submitting: false,
+      };
+      renderModal();
+      return;
+    }
+
+    if (e.target.closest('#confirm-delete-own-post-btn')) {
+      const modal = state.deleteOwnPostModal;
+      if (!modal || modal.submitting) return;
+      modal.submitting = true;
+      renderModal();
+      try {
+        await window.DataService.deletePost(modal.postId);
+        removePostFromState(modal.postId);
+        state.deleteOwnPostModal = null;
+        showToast('Your post has been deleted.');
+        renderShell();
+      } catch (err) {
+        modal.submitting = false;
+        showToast(err?.message || 'Unable to delete post.', true);
+        renderModal();
+      }
+      return;
+    }
+
+    const askAdminDeleteBtn = e.target.closest('[data-ask-admin-delete-post]');
+    if (askAdminDeleteBtn) {
+      const postId = askAdminDeleteBtn.getAttribute('data-ask-admin-delete-post');
+      const post = findPostById(postId);
+      if (!post || state.user?.role !== 'ADMIN') return;
+      state.adminDeleteModal = {
+        postId,
+        preview: (post.content || '').slice(0, 180),
+        reasonCategory: 'POLICY_VIOLATION',
+        reasonText: '',
+        error: null,
+        submitting: false,
+      };
+      renderModal();
       return;
     }
 
@@ -1240,6 +2045,17 @@
     if (e.target.closest('#toggle-club-proposal-btn')) {
       state.showClubProposalForm = !state.showClubProposalForm;
       state.clubProposalError = null;
+      renderShell();
+      return;
+    }
+
+    if (
+      e.target.closest('#toggle-event-form-btn') ||
+      e.target.closest('#cancel-event-form-btn')
+    ) {
+      state.showEventForm = !state.showEventForm;
+      state.eventFormError = null;
+      if (!state.showEventForm) state.eventDraft = null;
       renderShell();
       return;
     }
@@ -1379,8 +2195,7 @@
           actionType: 'DELETE_POST',
           reason: 'Removed by campus moderator via admin review.',
         });
-        state.adminReports = state.adminReports.filter((r) => r.reportId !== reportId);
-        state.posts = state.posts.filter((p) => p.postId !== postId);
+        removePostFromState(postId);
         state.confirmingDeleteReportId = null;
         showToast('Post deleted and logged to the audit trail.');
       } catch (err) {
@@ -1433,6 +2248,13 @@
     if (e.target.id === 'post-composer-input') {
       state.newPostContent = e.target.value;
     }
+    if (e.target.id === 'chat-message-input') {
+      state.chat.draft = e.target.value;
+    }
+    if (e.target.id === 'admin-report-reason' && state.adminDeleteModal) {
+      state.adminDeleteModal.reasonText = e.target.value;
+      state.adminDeleteModal.error = null;
+    }
     const commentPostId = e.target.getAttribute?.('data-comment-input');
     if (commentPostId && state.expandedComments[commentPostId]) {
       state.expandedComments[commentPostId].draft = e.target.value;
@@ -1442,6 +2264,9 @@
   document.addEventListener('change', (e) => {
     if (e.target.id === 'post-type-select') {
       state.newPostType = e.target.value;
+    }
+    if (e.target.id === 'admin-report-category' && state.adminDeleteModal) {
+      state.adminDeleteModal.reasonCategory = e.target.value;
     }
     if (e.target.id === 'post-attachment-input') {
       state.postAttachmentFile = e.target.files?.[0] || null;
@@ -1466,6 +2291,186 @@
   });
 
   document.addEventListener('submit', async (e) => {
+    if (e.target.id === 'admin-report-delete-form') {
+      e.preventDefault();
+      const modal = state.adminDeleteModal;
+      if (!modal || modal.submitting) return;
+
+      const reasonCategory =
+        document.getElementById('admin-report-category')?.value ||
+        modal.reasonCategory ||
+        'POLICY_VIOLATION';
+      const reasonText = (
+        document.getElementById('admin-report-reason')?.value ||
+        modal.reasonText ||
+        ''
+      ).trim();
+
+      if (reasonText.length < 2) {
+        modal.error = 'Please provide a clear report reason before deleting this post.';
+        renderModal();
+        return;
+      }
+
+      modal.reasonCategory = reasonCategory;
+      modal.reasonText = reasonText;
+      modal.error = null;
+      modal.submitting = true;
+      renderModal();
+
+      try {
+        let reportId = null;
+        try {
+          const report = await window.DataService.reportPost(
+            modal.postId,
+            reasonCategory,
+            reasonText
+          );
+          reportId = report?.reportId || null;
+        } catch (reportErr) {
+          if (reportErr?.status === 409) {
+            const pending = await window.DataService.getAdminReports('PENDING', 1, 100);
+            const existingRep = pending.find((r) => r.postId === modal.postId);
+            reportId = existingRep?.reportId || null;
+          } else {
+            throw reportErr;
+          }
+        }
+
+        await window.DataService.moderateReport({
+          reportId,
+          postId: modal.postId,
+          actionType: 'DELETE_POST',
+          reason: `${reasonCategory}: ${reasonText}`,
+        });
+
+        removePostFromState(modal.postId);
+        state.adminDeleteModal = null;
+        showToast('Report submitted and post deleted.');
+        renderShell();
+      } catch (err) {
+        modal.submitting = false;
+        modal.error = err?.message || 'Unable to submit report and delete post.';
+        renderModal();
+      }
+      return;
+    }
+
+    if (e.target.id === 'chat-message-form') {
+      e.preventDefault();
+      const inputEl = document.getElementById('chat-message-input');
+      const text = (inputEl?.value ?? state.chat.draft ?? '').trim();
+      if (!text || state.chat.sending || !state.chat.roomType || !state.chat.roomId) {
+        return;
+      }
+
+      state.chat.sending = true;
+      const sendBtn = document.getElementById('chat-send-btn');
+      if (sendBtn) sendBtn.disabled = true;
+
+      try {
+        const created = await window.DataService.sendChatMessage(
+          state.chat.roomType,
+          state.chat.roomId,
+          text
+        );
+        state.chat.draft = '';
+        if (inputEl) inputEl.value = '';
+        appendChatMessage(created);
+      } catch (err) {
+        showToast(err?.message || 'Failed to send message.', true);
+      } finally {
+        state.chat.sending = false;
+        if (sendBtn) sendBtn.disabled = false;
+        inputEl?.focus();
+      }
+      return;
+    }
+
+    if (e.target.id === 'create-event-form') {
+      e.preventDefault();
+      if (state.isSubmittingEvent) return;
+
+      const title = document.getElementById('event-title')?.value.trim() || '';
+      const location = document.getElementById('event-location')?.value.trim() || '';
+      const dateVal = document.getElementById('event-date')?.value || '';
+      const startVal = document.getElementById('event-start-time')?.value || '';
+      const endVal = document.getElementById('event-end-time')?.value || '';
+      const targetVal = document.getElementById('event-target')?.value || '';
+      const description =
+        document.getElementById('event-description')?.value.trim() || '';
+
+      state.eventDraft = {
+        title,
+        location,
+        date: dateVal,
+        startTime: startVal,
+        endTime: endVal,
+        target: targetVal,
+        description,
+      };
+
+      if (title.length < 2) {
+        state.eventFormError = 'Event title is required (at least 2 characters).';
+        renderShell();
+        return;
+      }
+      if (!dateVal || !startVal || !endVal) {
+        state.eventFormError = 'Please select a date, start time, and end time.';
+        renderShell();
+        return;
+      }
+
+      const startDate = new Date(`${dateVal}T${startVal}`);
+      const endDate = new Date(`${dateVal}T${endVal}`);
+      if (Number.isNaN(startDate.getTime()) || Number.isNaN(endDate.getTime())) {
+        state.eventFormError = 'Invalid event date or time.';
+        renderShell();
+        return;
+      }
+      if (endDate.getTime() <= startDate.getTime()) {
+        state.eventFormError = 'End time must be after start time.';
+        renderShell();
+        return;
+      }
+
+      let clubId = null;
+      let classGroupId = null;
+      if (targetVal.startsWith('club:')) {
+        clubId = targetVal.slice(5);
+      } else if (targetVal.startsWith('course:')) {
+        classGroupId = targetVal.slice(7);
+      }
+
+      state.isSubmittingEvent = true;
+      state.eventFormError = null;
+      renderShell();
+      try {
+        const created = await window.DataService.createEvent({
+          title,
+          description,
+          location,
+          startTime: startDate.toISOString(),
+          endTime: endDate.toISOString(),
+          clubId,
+          classGroupId,
+        });
+        state.events = [...state.events, created].sort(
+          (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
+        );
+        state.showEventForm = false;
+        state.eventDraft = null;
+        showToast(`Event "${created.title}" added to the calendar.`);
+      } catch (err) {
+        state.eventFormError =
+          err?.details?.[0]?.issue || err?.message || 'Unable to create event.';
+      } finally {
+        state.isSubmittingEvent = false;
+        renderShell();
+      }
+      return;
+    }
+
     if (e.target.id === 'post-composer-form') {
       e.preventDefault();
       const content = (state.newPostContent || '').trim();
@@ -1527,17 +2532,13 @@
         const created = await window.DataService.createPostComment(commentPostId, text);
         entry.items = [...entry.items, created];
         entry.draft = '';
-        state.posts = state.posts.map((p) =>
-          p.postId === commentPostId
-            ? {
-                ...p,
-                stats: {
-                  ...p.stats,
-                  commentsCount: (p.stats?.commentsCount || 0) + 1,
-                },
-              }
-            : p
-        );
+        syncPostInLists(commentPostId, (p) => ({
+          ...p,
+          stats: {
+            ...p.stats,
+            commentsCount: (p.stats?.commentsCount || 0) + 1,
+          },
+        }));
       } catch (err) {
         entry.error = err?.message || 'Failed to send reply.';
       } finally {

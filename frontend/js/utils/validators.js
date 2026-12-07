@@ -1,11 +1,11 @@
-const ALMAAREFA_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@mcst\.edu\.sa$/i;
+const ALMAAREFA_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@student\.um\.edu\.sa$/i;
 
 window.Validators = {
   validateUniversityEmail(email) {
     const trimmed = (email || '').trim();
     if (!trimmed) return 'University email is required.';
     if (!ALMAAREFA_EMAIL_REGEX.test(trimmed)) {
-      return 'Email must belong to the official @mcst.edu.sa domain.';
+      return 'Email must belong to the official @student.um.edu.sa domain.';
     }
     return null;
   },

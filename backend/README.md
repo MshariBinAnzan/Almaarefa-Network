@@ -1,6 +1,6 @@
 # Almaarefa Network — Backend API
 
-Production-ready RESTful Backend API for **Almaarefa Network**, the private, verified digital campus community platform for **Almaarefa University** (`@mcst.edu.sa`).
+Production-ready RESTful Backend API for **Almaarefa Network**, the private, verified digital campus community platform for **Almaarefa University** (`@student.um.edu.sa`).
 
 Built strictly according to the specifications in:
 - [Project Graduation Documentation](../Project%20graduation.md)
@@ -86,10 +86,10 @@ When `npm run db:seed` (or `npm run dev` with `AUTO_SEED=true`) runs, the databa
 ### Pre-Seeded Accounts
 | Role | University Email | Password | Verified | Notes |
 | :--- | :--- | :--- | :---: | :--- |
-| **`ADMIN`** | `admin@mcst.edu.sa` | `AdminPassword123!` | Yes | Full access to `/api/v1/admin/*` |
-| **`CLUB_LEADER`** | `leader@mcst.edu.sa` | `LeaderPassword123!` | Yes | President of AI & Robotics Club |
-| **`STUDENT`** | `sarah@mcst.edu.sa` | `StrongPassword123!` | Yes | Author of seeded CS312 academic post |
-| **`STUDENT`** | `student@mcst.edu.sa` | `StrongPassword123!` | Yes | Member of CS312 class group |
+| **`ADMIN`** | `admin@student.um.edu.sa` | `AdminPassword123!` | Yes | Full access to `/api/v1/admin/*` |
+| **`CLUB_LEADER`** | `leader@student.um.edu.sa` | `LeaderPassword123!` | Yes | President of AI & Robotics Club |
+| **`STUDENT`** | `sarah@student.um.edu.sa` | `StrongPassword123!` | Yes | Author of seeded CS312 academic post |
+| **`STUDENT`** | `student@student.um.edu.sa` | `StrongPassword123!` | Yes | Member of CS312 class group |
 
 ### Pre-Seeded Entity UUIDs (Matching Integration Plan Examples)
 | Entity | Name / Code | UUID |

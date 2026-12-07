@@ -137,6 +137,7 @@ router.get(
         updated_at: Date | string;
         members_count: string;
         is_member: boolean;
+        can_manage: boolean;
         has_pending_request: boolean;
       }>(
         `SELECT c.club_id, c.created_by, c.name, c.category, c.description, c.logo_url,
@@ -146,6 +147,13 @@ router.get(
                   SELECT 1 FROM club_members m2
                   WHERE m2.club_id = c.club_id AND m2.user_id = $${userIdParamIdx} AND m2.status = 'ACTIVE'
                 ) AS is_member,
+                EXISTS (
+                  SELECT 1 FROM club_members m3
+                  WHERE m3.club_id = c.club_id
+                    AND m3.user_id = $${userIdParamIdx}
+                    AND m3.status = 'ACTIVE'
+                    AND UPPER(m3.member_role) IN ('PRESIDENT', 'LEADER', 'OFFICER', 'ADMIN')
+                ) AS can_manage,
                 EXISTS (
                   SELECT 1 FROM club_join_requests jr
                   WHERE jr.club_id = c.club_id AND jr.user_id = $${userIdParamIdx} AND jr.status = 'PENDING'
@@ -166,6 +174,7 @@ router.get(
         status: c.status,
         membersCount: Number(c.members_count ?? 0),
         isMember: Boolean(c.is_member),
+        canManage: req.user!.role === 'ADMIN' || Boolean(c.can_manage),
         membershipStatus: c.is_member
           ? 'ACTIVE'
           : c.has_pending_request

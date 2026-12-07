@@ -89,15 +89,15 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         expect.arrayContaining([
           expect.objectContaining({
             field: 'universityEmail',
-            issue: 'Email must belong to @mcst.edu.sa domain',
+            issue: 'Email must belong to @student.um.edu.sa domain',
           }),
         ])
       );
     });
 
-    it('Registers a new student with @mcst.edu.sa email and returns 201 Created matching contract', async () => {
+    it('Registers a new student with @student.um.edu.sa email and returns 201 Created matching contract', async () => {
       const res = await request(app).post('/api/v1/auth/register').send({
-        universityEmail: 's123456@mcst.edu.sa',
+        universityEmail: 's123456@student.um.edu.sa',
         password: 'StrongPassword123!',
         fullName: 'Turki Al-Harbi',
         studentId: '202110234',
@@ -107,7 +107,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       expect(res.status).toBe(201);
       expect(res.body.success).toBe(true);
       expect(res.body.data).toMatchObject({
-        universityEmail: 's123456@mcst.edu.sa',
+        universityEmail: 's123456@student.um.edu.sa',
         role: 'STUDENT',
         emailVerified: false,
         isVerified: false,
@@ -123,7 +123,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
 
     it('Rejects duplicate email or studentId with 409 Conflict', async () => {
       const res = await request(app).post('/api/v1/auth/register').send({
-        universityEmail: 's123456@mcst.edu.sa',
+        universityEmail: 's123456@student.um.edu.sa',
         password: 'StrongPassword123!',
         fullName: 'Turki Duplicate',
         studentId: '202110999',
@@ -137,7 +137,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
 
     it('Rejects invalid login password with 401 INVALID_CREDENTIALS', async () => {
       const res = await request(app).post('/api/v1/auth/login').send({
-        universityEmail: 's123456@mcst.edu.sa',
+        universityEmail: 's123456@student.um.edu.sa',
         password: 'WrongPassword999!',
       });
 
@@ -148,7 +148,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
 
     it('Logs in registered student and seeded accounts (Admin, Club Leader, Sarah) returning JWT tokens', async () => {
       const studentRes = await request(app).post('/api/v1/auth/login').send({
-        universityEmail: 's123456@mcst.edu.sa',
+        universityEmail: 's123456@student.um.edu.sa',
         password: 'StrongPassword123!',
       });
 
@@ -159,7 +159,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       expect(studentRes.body.data.expiresIn).toBe(3600);
       expect(studentRes.body.data.user).toMatchObject({
         userId: registeredUserId,
-        email: 's123456@mcst.edu.sa',
+        email: 's123456@student.um.edu.sa',
         role: 'STUDENT',
         isVerified: false,
         profile: {
@@ -173,21 +173,21 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       studentRefreshToken = studentRes.body.data.refreshToken;
 
       const adminRes = await request(app).post('/api/v1/auth/login').send({
-        universityEmail: 'admin@mcst.edu.sa',
+        universityEmail: 'admin@student.um.edu.sa',
         password: 'AdminPassword123!',
       });
       expect(adminRes.status).toBe(200);
       adminAccessToken = adminRes.body.data.accessToken;
 
       const leaderRes = await request(app).post('/api/v1/auth/login').send({
-        universityEmail: 'leader@mcst.edu.sa',
+        universityEmail: 'leader@student.um.edu.sa',
         password: 'LeaderPassword123!',
       });
       expect(leaderRes.status).toBe(200);
       leaderAccessToken = leaderRes.body.data.accessToken;
 
       const sarahRes = await request(app).post('/api/v1/auth/login').send({
-        universityEmail: 'sarah@mcst.edu.sa',
+        universityEmail: 'sarah@student.um.edu.sa',
         password: 'StrongPassword123!',
       });
       expect(sarahRes.status).toBe(200);
@@ -868,7 +868,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
 
     it('Logs out user and revokes refresh token', async () => {
       const loginAgain = await request(app).post('/api/v1/auth/login').send({
-        universityEmail: 's123456@mcst.edu.sa',
+        universityEmail: 's123456@student.um.edu.sa',
         password: 'StrongPassword123!',
       });
       const freshAccess = loginAgain.body.data.accessToken;
@@ -1028,7 +1028,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
 
     it('Rotates local refresh tokens and supports logout with refreshToken alone', async () => {
       const loginRes = await request(app).post('/api/v1/auth/login').send({
-        universityEmail: 'student@mcst.edu.sa',
+        universityEmail: 'student@student.um.edu.sa',
         password: 'StrongPassword123!',
       });
       expect(loginRes.status).toBe(200);
@@ -1099,10 +1099,10 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
 
     it('Resolves auth.uid() and public.is_admin() correctly from JWT session claims', async () => {
       const adminUserRes = await db.query<{ user_id: string }>(
-        `SELECT user_id FROM users WHERE LOWER(university_email) = 'admin@mcst.edu.sa'`
+        `SELECT user_id FROM users WHERE LOWER(university_email) = 'admin@student.um.edu.sa'`
       );
       const sarahUserRes = await db.query<{ user_id: string }>(
-        `SELECT user_id FROM users WHERE LOWER(university_email) = 'sarah@mcst.edu.sa'`
+        `SELECT user_id FROM users WHERE LOWER(university_email) = 'sarah@student.um.edu.sa'`
       );
       const adminUid = adminUserRes.rows[0].user_id;
       const sarahUid = sarahUserRes.rows[0].user_id;
@@ -1158,6 +1158,299 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         .send({ refreshToken: '' });
       expect(badLogout.status).toBe(422);
       expect(badLogout.body.error.code).toBe('VALIDATION_FAILED');
+    });
+  });
+
+  // ==========================================================================
+  // 12. REPORT-BEFORE-DELETE, POST OWNERSHIP, BOOKMARKS, CHAT & FLEXIBLE EVENTS
+  // ==========================================================================
+  describe('12. Report-Before-Delete, Post Ownership, Bookmarks, Chat & Flexible Events', () => {
+    it('Blocks Admin from deleting another user post without a report, and allows deletion after reporting', async () => {
+      const createRes = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${sarahAccessToken}`)
+        .send({
+          postType: 'GENERAL',
+          content: 'Post to test admin report-before-delete enforcement.',
+        });
+      expect(createRes.status).toBe(201);
+      const targetPostId = createRes.body.data.postId;
+
+      // Direct DELETE by admin without a report is rejected
+      const directDel = await request(app)
+        .delete(`/api/v1/posts/${targetPostId}`)
+        .set('Authorization', `Bearer ${adminAccessToken}`);
+      expect(directDel.status).toBe(403);
+      expect(directDel.body.error.code).toBe('REPORT_REQUIRED');
+
+      // Direct moderation DELETE_POST without a report is also rejected
+      const directMod = await request(app)
+        .post('/api/v1/admin/moderation/action')
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({
+          postId: targetPostId,
+          actionType: 'DELETE_POST',
+          reason: 'Attempting delete without report',
+        });
+      expect(directMod.status).toBe(403);
+      expect(directMod.body.error.code).toBe('REPORT_REQUIRED');
+
+      // Admin submits report first
+      const reportRes = await request(app)
+        .post('/api/v1/reports')
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({
+          postId: targetPostId,
+          reason: 'POLICY_VIOLATION',
+          description: 'Off-topic solicitation posted in general feed.',
+        });
+      expect(reportRes.status).toBe(201);
+      expect(reportRes.body.data.reportId).toBeTruthy();
+      expect(reportRes.body.data.createdAt).toBeTruthy();
+
+      // Now moderation delete succeeds
+      const modDeleteRes = await request(app)
+        .post('/api/v1/admin/moderation/action')
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({
+          reportId: reportRes.body.data.reportId,
+          postId: targetPostId,
+          actionType: 'DELETE_POST',
+          reason: 'POLICY_VIOLATION: Off-topic solicitation.',
+        });
+      expect(modDeleteRes.status).toBe(200);
+
+      const getAfter = await request(app)
+        .get(`/api/v1/posts/${targetPostId}`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(getAfter.status).toBe(404);
+    });
+
+    it('Allows a student to delete their own post and blocks deleting another student post', async () => {
+      const ownPostRes = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          postType: 'GENERAL',
+          content: 'Student own post that will be deleted by author.',
+        });
+      expect(ownPostRes.status).toBe(201);
+      const ownPostId = ownPostRes.body.data.postId;
+
+      // Another student cannot delete it
+      const otherDel = await request(app)
+        .delete(`/api/v1/posts/${ownPostId}`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(otherDel.status).toBe(403);
+
+      // Author can delete their own post directly
+      const selfDel = await request(app)
+        .delete(`/api/v1/posts/${ownPostId}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(selfDel.status).toBe(200);
+      expect(selfDel.body.data.deleted).toBe(true);
+
+      const checkGone = await request(app)
+        .get(`/api/v1/posts/${ownPostId}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(checkGone.status).toBe(404);
+    });
+
+    it('Supports bookmarking, newest-first listing, deduplication, unbookmarking, and deleted-post cleanup', async () => {
+      const p1Res = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${sarahAccessToken}`)
+        .send({ postType: 'GENERAL', content: 'Bookmarkable post #1' });
+      const p2Res = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${sarahAccessToken}`)
+        .send({ postType: 'GENERAL', content: 'Bookmarkable post #2' });
+      const p1Id = p1Res.body.data.postId;
+      const p2Id = p2Res.body.data.postId;
+
+      // Bookmark p1 then p2
+      const b1 = await request(app)
+        .post(`/api/v1/bookmarks/${p1Id}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(b1.status).toBe(201);
+      expect(b1.body.data.isBookmarked).toBe(true);
+
+      // Duplicate bookmark is idempotent (no duplicate rows)
+      const b1Dup = await request(app)
+        .post(`/api/v1/bookmarks/${p1Id}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(b1Dup.status).toBe(200);
+
+      await new Promise((r) => setTimeout(r, 15));
+
+      const b2 = await request(app)
+        .post(`/api/v1/bookmarks/${p2Id}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(b2.status).toBe(201);
+
+      // List bookmarks newest first: p2 should appear before p1
+      const listRes = await request(app)
+        .get('/api/v1/bookmarks')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(listRes.status).toBe(200);
+      const ids = listRes.body.data.map((p: any) => p.postId);
+      expect(ids).toEqual([p2Id, p1Id]);
+
+      // Post detail reflects hasBookmarked = true
+      const detailRes = await request(app)
+        .get(`/api/v1/posts/${p1Id}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(detailRes.body.data.isBookmarked).toBe(true);
+      expect(detailRes.body.data.stats.hasBookmarked).toBe(true);
+
+      // Deleting a bookmarked post removes it from bookmarks
+      const delP2 = await request(app)
+        .delete(`/api/v1/posts/${p2Id}`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(delP2.status).toBe(200);
+
+      const listAfterDel = await request(app)
+        .get('/api/v1/bookmarks')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(listAfterDel.body.data.map((p: any) => p.postId)).toEqual([p1Id]);
+
+      // Unbookmark p1
+      const unb1 = await request(app)
+        .delete(`/api/v1/bookmarks/${p1Id}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(unb1.status).toBe(200);
+      expect(unb1.body.data.isBookmarked).toBe(false);
+
+      const listEmpty = await request(app)
+        .get('/api/v1/bookmarks')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(listEmpty.body.data).toEqual([]);
+    });
+
+    it('Enforces membership on Course Chat & Club Chat and persists messages', async () => {
+      // Student is NOT enrolled in CS401 -> 403 NOT_ENROLLED
+      const blockedCourse = await request(app)
+        .get(`/api/v1/chats/course/${SEED_IDS.classGroupCs401}/messages`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(blockedCourse.status).toBe(403);
+      expect(blockedCourse.body.error.code).toBe('NOT_ENROLLED');
+
+      // Student IS enrolled in CS312 -> can send & load messages
+      const sendCourse = await request(app)
+        .post(`/api/v1/chats/course/${SEED_IDS.classGroupCs312}/messages`)
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ content: 'Hello CS312! Ready for the SQL lab?' });
+      expect(sendCourse.status).toBe(201);
+      expect(sendCourse.body.data.content).toBe(
+        'Hello CS312! Ready for the SQL lab?'
+      );
+
+      const loadCourse = await request(app)
+        .get(`/api/v1/chats/course/${SEED_IDS.classGroupCs312}/messages`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(loadCourse.status).toBe(200);
+      expect(loadCourse.body.data.room.roomId).toBe(SEED_IDS.classGroupCs312);
+      expect(loadCourse.body.data.messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            content: 'Hello CS312! Ready for the SQL lab?',
+          }),
+        ])
+      );
+
+      // Sarah is NOT a member of Cybersecurity Club -> 403 NOT_CLUB_MEMBER
+      const blockedClub = await request(app)
+        .get(`/api/v1/chats/club/${SEED_IDS.clubCyber}/messages`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(blockedClub.status).toBe(403);
+      expect(blockedClub.body.error.code).toBe('NOT_CLUB_MEMBER');
+
+      // Sarah IS an active member of AI & Robotics Club -> can send & load messages
+      const sendClub = await request(app)
+        .post(`/api/v1/chats/club/${SEED_IDS.clubAi}/messages`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`)
+        .send({ content: 'Excited for this week AI workshop!' });
+      expect(sendClub.status).toBe(201);
+
+      const loadClub = await request(app)
+        .get(`/api/v1/chats/club/${SEED_IDS.clubAi}/messages`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`);
+      expect(loadClub.status).toBe(200);
+      expect(loadClub.body.data.messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            content: 'Excited for this week AI workshop!',
+          }),
+        ])
+      );
+    });
+
+    it('Creates general and course-linked calendar events with validation and persists them', async () => {
+      // Invalid: endTime before startTime -> 422
+      const badTime = await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          title: 'Invalid Time Event',
+          startTime: '2026-12-10T14:00:00.000Z',
+          endTime: '2026-12-10T13:00:00.000Z',
+        });
+      expect(badTime.status).toBe(422);
+
+      // Invalid: missing title -> 422
+      const badTitle = await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          title: '',
+          startTime: '2026-12-10T14:00:00.000Z',
+          endTime: '2026-12-10T15:00:00.000Z',
+        });
+      expect(badTitle.status).toBe(422);
+
+      // General campus event (no clubId required)
+      const generalEv = await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          title: 'Finals Study Group',
+          description: 'Open campus study session in the library.',
+          location: 'Central Library Floor 2',
+          startTime: '2026-12-15T10:00:00.000Z',
+          endTime: '2026-12-15T12:00:00.000Z',
+        });
+      expect(generalEv.status).toBe(201);
+      expect(generalEv.body.data.clubId).toBeNull();
+      expect(generalEv.body.data.title).toBe('Finals Study Group');
+
+      // Course-linked event
+      const courseEv = await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          title: 'CS312 Lab Review',
+          classGroupId: SEED_IDS.classGroupCs312,
+          location: 'Lab 204',
+          startTime: '2026-12-16T09:00:00.000Z',
+          endTime: '2026-12-16T10:30:00.000Z',
+        });
+      expect(courseEv.status).toBe(201);
+      expect(courseEv.body.data.classGroupId).toBe(SEED_IDS.classGroupCs312);
+
+      // Both appear in GET /api/v1/events
+      const allEvs = await request(app)
+        .get('/api/v1/events')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(allEvs.status).toBe(200);
+      expect(allEvs.body.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ title: 'Finals Study Group' }),
+          expect.objectContaining({
+            title: 'CS312 Lab Review',
+            classGroupId: SEED_IDS.classGroupCs312,
+          }),
+        ])
+      );
     });
   });
 });

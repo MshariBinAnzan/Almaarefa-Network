@@ -9,6 +9,7 @@ import { authenticate, authorize } from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
 import {
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   ValidationError,
 } from '../../utils/errors.js';
@@ -120,6 +121,7 @@ reportsRouter.post(
           description: r.description,
           status: r.status,
           reportedAt: new Date(r.reported_at).toISOString(),
+          createdAt: new Date(r.reported_at).toISOString(),
         },
         'Report submitted successfully for moderator review.'
       );
@@ -290,6 +292,17 @@ adminRouter.post(
             [{ field: 'reportId', issue: 'Report does not match postId' }]
           );
         }
+      } else if (actionType === 'DELETE_POST') {
+        const existingReports = await db.query<{ report_id: string }>(
+          'SELECT report_id FROM post_reports WHERE post_id = $1 LIMIT 1',
+          [postId]
+        );
+        if (existingReports.rowCount === 0) {
+          throw new ForbiddenError(
+            'Admins must submit a report with a reason before deleting a post.',
+            'REPORT_REQUIRED'
+          );
+        }
       }
 
       const actuallySuspended = Boolean(suspendUser && post.author_id !== adminId);
@@ -317,6 +330,10 @@ adminRouter.post(
              WHERE post_id = $1 AND status = 'PENDING'`,
             [postId, adminId, reason]
           );
+
+          await tx.query('DELETE FROM post_bookmarks WHERE post_id = $1', [
+            postId,
+          ]);
         } else {
           if (actionType === 'APPROVE_POST') {
             await tx.query(

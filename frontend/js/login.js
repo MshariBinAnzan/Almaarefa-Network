@@ -17,7 +17,7 @@
     errorBox.classList.remove('hidden');
   } else if (params.get('registered') === 'confirm' && noticeBox) {
     noticeBox.textContent =
-      'Account created! Please check your @mcst.edu.sa inbox to confirm your email before signing in.';
+      'Account created! Please check your @student.um.edu.sa inbox to confirm your email before signing in.';
     noticeBox.classList.remove('hidden');
   }
 
@@ -27,7 +27,7 @@
       errorBox.classList.add('hidden');
     }
     if (emailErrEl) {
-      emailErrEl.innerHTML = 'Must end with <strong>@mcst.edu.sa</strong>';
+      emailErrEl.innerHTML = 'Must end with <strong>@student.um.edu.sa</strong>';
       emailErrEl.className = 'mt-1 text-[11px] text-slate-500';
     }
     if (passErrEl) {

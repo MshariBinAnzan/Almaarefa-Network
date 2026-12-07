@@ -46,7 +46,7 @@ const DEMO_USERS: DemoUserSeed[] = [
   {
     key: 'admin',
     fallbackId: SEED_IDS.userAdmin,
-    email: 'admin@mcst.edu.sa',
+    email: 'admin@student.um.edu.sa',
     password: 'AdminPassword123!',
     role: 'ADMIN',
     fullName: 'Campus System Administrator',
@@ -56,7 +56,7 @@ const DEMO_USERS: DemoUserSeed[] = [
   {
     key: 'leader',
     fallbackId: SEED_IDS.userLeader,
-    email: 'leader@mcst.edu.sa',
+    email: 'leader@student.um.edu.sa',
     password: 'LeaderPassword123!',
     role: 'CLUB_LEADER',
     fullName: 'Faisal Al-Otaibi',
@@ -66,7 +66,7 @@ const DEMO_USERS: DemoUserSeed[] = [
   {
     key: 'sarah',
     fallbackId: SEED_IDS.userSarah,
-    email: 'sarah@mcst.edu.sa',
+    email: 'sarah@student.um.edu.sa',
     password: 'StrongPassword123!',
     role: 'STUDENT',
     fullName: 'Sarah Al-Ghamdi',
@@ -76,7 +76,7 @@ const DEMO_USERS: DemoUserSeed[] = [
   {
     key: 'student',
     fallbackId: SEED_IDS.userDemoStudent,
-    email: 'student@mcst.edu.sa',
+    email: 'student@student.um.edu.sa',
     password: 'StrongPassword123!',
     role: 'STUDENT',
     fullName: 'Mohammed Al-Qahtani',
@@ -151,7 +151,7 @@ export async function seedDatabase(): Promise<void> {
     const existingSeeded = await db.query<{ count: string }>(
       `SELECT COUNT(*)::text AS count
        FROM users
-       WHERE LOWER(university_email) = 'admin@mcst.edu.sa'`
+       WHERE LOWER(university_email) = 'admin@student.um.edu.sa'`
     );
     if (Number(existingSeeded.rows[0]?.count ?? 0) > 0) {
       return;
@@ -223,10 +223,10 @@ export async function seedDatabase(): Promise<void> {
     await tx.query(
       `INSERT INTO users (user_id, university_email, password_hash, role, email_verified, is_verified, is_active)
        VALUES
-         ($1, 'admin@mcst.edu.sa', $5, 'ADMIN', TRUE, TRUE, TRUE),
-         ($2, 'leader@mcst.edu.sa', $6, 'CLUB_LEADER', TRUE, TRUE, TRUE),
-         ($3, 'sarah@mcst.edu.sa', $7, 'STUDENT', TRUE, TRUE, TRUE),
-         ($4, 'student@mcst.edu.sa', $7, 'STUDENT', TRUE, TRUE, TRUE)
+         ($1, 'admin@student.um.edu.sa', $5, 'ADMIN', TRUE, TRUE, TRUE),
+         ($2, 'leader@student.um.edu.sa', $6, 'CLUB_LEADER', TRUE, TRUE, TRUE),
+         ($3, 'sarah@student.um.edu.sa', $7, 'STUDENT', TRUE, TRUE, TRUE),
+         ($4, 'student@student.um.edu.sa', $7, 'STUDENT', TRUE, TRUE, TRUE)
        ON CONFLICT (university_email) DO NOTHING`,
       [
         userIds.admin,

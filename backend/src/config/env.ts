@@ -118,7 +118,7 @@ export const env: EnvConfig = {
     process.env.SUPABASE_AUTO_CONFIRM_EMAIL,
     true
   ),
-  allowedEmailDomains: (process.env.ALLOWED_EMAIL_DOMAINS || 'mcst.edu.sa')
+  allowedEmailDomains: (process.env.ALLOWED_EMAIL_DOMAINS || 'student.um.edu.sa')
     .split(',')
     .map((d) => d.trim().toLowerCase())
     .filter(Boolean),

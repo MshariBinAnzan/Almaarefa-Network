@@ -6,7 +6,7 @@ This guide explains how the **Almaarefa Network** backend works from top to bott
 
 ## 1. Overview & Tech Stack
 
-The Almaarefa Network backend is a **modular service-oriented monolith** powering a private, verified digital campus community for **Almaarefa University** (`@mcst.edu.sa`).
+The Almaarefa Network backend is a **modular service-oriented monolith** powering a private, verified digital campus community for **Almaarefa University** (`@student.um.edu.sa`).
 
 | Component | Technology / Version | Role |
 | :--- | :--- | :--- |
@@ -202,7 +202,7 @@ In total, the schema defines **24 domain tables** (plus `_schema_migrations` = *
 ## 5. Authentication, Security & RBAC
 
 1. **University Domain Enforcement (`src/modules/auth/auth.routes.ts`):**
-   - Registration validates emails against `ALLOWED_EMAIL_DOMAINS` (default `mcst.edu.sa`).
+   - Registration validates emails against `ALLOWED_EMAIL_DOMAINS` (default `student.um.edu.sa`).
    - Passwords require `>= 8` characters with at least one letter and one number, hashed with `bcryptjs` (cost `12` on registration, `10` in `seed.ts`).
 2. **JWT Access & Refresh Lifecycle:**
    - **Access Token:** Signed with `JWT_ACCESS_SECRET`, default expiry `3600` seconds (1 hour), payload `{ sub, email, role, type: 'access' }`.
@@ -232,7 +232,7 @@ All domain routes are mounted under `/api/v1` in `src/app.ts` (plus `/health` at
 
 | Method | Path | Auth | Purpose |
 | :--- | :--- | :--- | :--- |
-| `POST` | `/api/v1/auth/register` | Public | Register a new `STUDENT` account (`@mcst.edu.sa` required) + profile + default notification preferences |
+| `POST` | `/api/v1/auth/register` | Public | Register a new `STUDENT` account (`@student.um.edu.sa` required) + profile + default notification preferences |
 | `POST` | `/api/v1/auth/login` | Public | Verify credentials, issue JWT access & refresh tokens, persist hashed refresh token |
 | `POST` | `/api/v1/auth/refresh-token` | Public | Validate refresh token against DB (`revoked_at IS NULL`) and issue a new access token |
 | `POST` | `/api/v1/auth/logout` | Bearer | Revoke a specific refresh token or all active refresh tokens for the user |
@@ -370,7 +370,7 @@ Allowed extensions: `.jpg`, `.jpeg`, `.png`, `.webp`, `.gif`, `.pdf`, `.doc`, `.
 | `DATABASE_URL` | `""` | External PostgreSQL URL (empty uses embedded `PGlite`) |
 | `PGLITE_DATA_DIR` | `./database/.pgdata` | Embedded PGlite persistence directory |
 | `AUTO_MIGRATE` / `AUTO_SEED` | `true` / `true` | Auto-run migrations and seed on `server.ts` startup |
-| `ALLOWED_EMAIL_DOMAINS` | `mcst.edu.sa` | Comma-separated email domains permitted at registration |
+| `ALLOWED_EMAIL_DOMAINS` | `student.um.edu.sa` | Comma-separated email domains permitted at registration |
 | `JWT_ACCESS_SECRET` / `JWT_REFRESH_SECRET` | Dev fallback strings | Signing secrets for access and refresh JWTs |
 | `JWT_ACCESS_EXPIRES_IN` | `3600` | Access token lifetime in seconds |
 | `JWT_REFRESH_EXPIRES_IN_DAYS` | `7` | Refresh token lifetime in days |
@@ -392,10 +392,10 @@ Allowed extensions: `.jpg`, `.jpeg`, `.png`, `.webp`, `.gif`, `.pdf`, `.doc`, `.
 
 | Role | Email | Password |
 | :--- | :--- | :--- |
-| `ADMIN` | `admin@mcst.edu.sa` | `AdminPassword123!` |
-| `CLUB_LEADER` | `leader@mcst.edu.sa` | `LeaderPassword123!` |
-| `STUDENT` | `sarah@mcst.edu.sa` | `StrongPassword123!` |
-| `STUDENT` | `student@mcst.edu.sa` | `StrongPassword123!` |
+| `ADMIN` | `admin@student.um.edu.sa` | `AdminPassword123!` |
+| `CLUB_LEADER` | `leader@student.um.edu.sa` | `LeaderPassword123!` |
+| `STUDENT` | `sarah@student.um.edu.sa` | `StrongPassword123!` |
+| `STUDENT` | `student@student.um.edu.sa` | `StrongPassword123!` |
 
 ### 7.4 Automated Testing (`tests/api.integration.test.ts`)
 

@@ -117,7 +117,7 @@ erDiagram
 
 | Capability / Endpoint Group | `STUDENT` | `CLUB_LEADER` | `FACULTY` | `ADMIN` |
 | :--- | :---: | :---: | :---: | :---: |
-| Register (`@mcst.edu.sa`), Login, Refresh Token | ✅ | ✅ | ✅ | ✅ |
+| Register (`@student.um.edu.sa`), Login, Refresh Token | ✅ | ✅ | ✅ | ✅ |
 | View & Update Own Profile, Submit ID Verification | ✅ | ✅ | ✅ | ✅ |
 | Browse Departments, Courses, Class Groups, Join/Leave Groups | ✅ | ✅ | ✅ | ✅ |
 | Create Courses & Official Class Groups | ❌ | ❌ | ✅ | ✅ |
@@ -138,6 +138,6 @@ erDiagram
    - **Current State:** `/api/v1/uploads/presigned-url` implements the complete 2-step presigned `PUT` contract locally, storing files in `backend/uploads/` and serving them at `http://localhost:5000/uploads/*`.
    - **Future Production Step:** Swap the local ticket URL generator with `@aws-sdk/s3-request-presigner` or `@supabase/storage-js` in production deployment without changing the frontend integration code.
 3. **University Single Sign-On (SSO) / Academic Portal Live Sync:**
-   - **Current State:** University identity is enforced via `@mcst.edu.sa` domain validation on registration plus student ID card verification workflow (`/api/v1/verification/submit` + Admin approval).
+   - **Current State:** University identity is enforced via `@student.um.edu.sa` domain validation on registration plus student ID card verification workflow (`/api/v1/verification/submit` + Admin approval).
    - **Future Production Step:** Integrate with Almaarefa University's LDAP/SAML SSO and read-only SIS course feed when institutional API access is granted.
 

@@ -130,7 +130,7 @@ Every successful response returns `success: true`:
   "success": true,
   "data": {
     "userId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
-    "universityEmail": "student@mcst.edu.sa",
+    "universityEmail": "student@student.um.edu.sa",
     "role": "STUDENT"
   }
 }
@@ -166,7 +166,7 @@ Every error must return `success: false` and a consistent format:
     "details": [
       {
         "field": "universityEmail",
-        "issue": "Email must belong to @mcst.edu.sa domain"
+        "issue": "Email must belong to @student.um.edu.sa domain"
       }
     ]
   }
@@ -199,7 +199,7 @@ Every error must return `success: false` and a consistent format:
 * **Request Body:**
 ```json
 {
-  "universityEmail": "s123456@mcst.edu.sa",
+  "universityEmail": "s123456@student.um.edu.sa",
   "password": "StrongPassword123!",
   "fullName": "Turki Al-Harbi",
   "studentId": "202110234",
@@ -212,7 +212,7 @@ Every error must return `success: false` and a consistent format:
   "success": true,
   "data": {
     "userId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
-    "universityEmail": "s123456@mcst.edu.sa",
+    "universityEmail": "s123456@student.um.edu.sa",
     "role": "STUDENT",
     "emailVerified": false,
     "isVerified": false,
@@ -230,7 +230,7 @@ Every error must return `success: false` and a consistent format:
 * **Request Body:**
 ```json
 {
-  "universityEmail": "s123456@mcst.edu.sa",
+  "universityEmail": "s123456@student.um.edu.sa",
   "password": "StrongPassword123!"
 }
 ```
@@ -244,7 +244,7 @@ Every error must return `success: false` and a consistent format:
     "expiresIn": 3600,
     "user": {
       "userId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
-      "email": "s123456@mcst.edu.sa",
+      "email": "s123456@student.um.edu.sa",
       "role": "STUDENT",
       "isVerified": false,
       "profile": {
@@ -775,7 +775,7 @@ While the backend developer builds database tables, routes, and controllers, the
    // frontend/src/mocks/handlers.ts
    export const mockUser: User = {
      userId: '9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d',
-     universityEmail: 'student@mcst.edu.sa',
+     universityEmail: 'student@student.um.edu.sa',
      role: 'STUDENT',
      emailVerified: true,
      isVerified: true,

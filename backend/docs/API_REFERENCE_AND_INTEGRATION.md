@@ -38,11 +38,11 @@
   "success": false,
   "error": {
     "code": "VALIDATION_FAILED",
-    "message": "Email must belong to @mcst.edu.sa domain",
+    "message": "Email must belong to @student.um.edu.sa domain",
     "details": [
       {
         "field": "universityEmail",
-        "issue": "Email must belong to @mcst.edu.sa domain"
+        "issue": "Email must belong to @student.um.edu.sa domain"
       }
     ]
   }
@@ -57,7 +57,7 @@
 | `403` | `FORBIDDEN` / `ACCOUNT_SUSPENDED` | Authenticated user lacks required role (`ADMIN`, `CLUB_LEADER`, `FACULTY`) or account is suspended. |
 | `404` | `NOT_FOUND` | Requested resource ID or route does not exist. |
 | `409` | `CONFLICT` | Duplicate email, student ID, username, or pending request already exists. |
-| `422` | `VALIDATION_FAILED` | Semantic validation error (e.g., email not `@mcst.edu.sa`, password < 8 chars). |
+| `422` | `VALIDATION_FAILED` | Semantic validation error (e.g., email not `@student.um.edu.sa`, password < 8 chars). |
 | `429` | `RATE_LIMIT_EXCEEDED` | Too many requests within rate-limit window. |
 | `500` | `INTERNAL_ERROR` | Unexpected server error. |
 
@@ -70,7 +70,7 @@
 - **Request Body:**
 ```json
 {
-  "universityEmail": "s123456@mcst.edu.sa",
+  "universityEmail": "s123456@student.um.edu.sa",
   "password": "StrongPassword123!",
   "fullName": "Turki Al-Harbi",
   "studentId": "202110234",
@@ -83,7 +83,7 @@
   "success": true,
   "data": {
     "userId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
-    "universityEmail": "s123456@mcst.edu.sa",
+    "universityEmail": "s123456@student.um.edu.sa",
     "role": "STUDENT",
     "emailVerified": false,
     "isVerified": false,
@@ -101,7 +101,7 @@
 - **Request Body:**
 ```json
 {
-  "universityEmail": "s123456@mcst.edu.sa",
+  "universityEmail": "s123456@student.um.edu.sa",
   "password": "StrongPassword123!"
 }
 ```
@@ -115,8 +115,8 @@
     "expiresIn": 3600,
     "user": {
       "userId": "9b1deb4d-3b7d-4bad-9bdd-2b0d7b3dcb6d",
-      "email": "s123456@mcst.edu.sa",
-      "universityEmail": "s123456@mcst.edu.sa",
+      "email": "s123456@student.um.edu.sa",
+      "universityEmail": "s123456@student.um.edu.sa",
       "role": "STUDENT",
       "emailVerified": false,
       "isVerified": false,

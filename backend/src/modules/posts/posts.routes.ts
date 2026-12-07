@@ -121,6 +121,7 @@ interface RawPostRow {
   likes_count: string | number;
   comments_count: string | number;
   has_liked: boolean;
+  has_bookmarked?: boolean;
 }
 
 function formatPostRow(row: RawPostRow) {
@@ -137,6 +138,7 @@ function formatPostRow(row: RawPostRow) {
 
   return {
     postId: row.post_id,
+    authorId: row.author_id,
     author: {
       userId: row.author_id,
       fullName: row.author_full_name,
@@ -150,10 +152,12 @@ function formatPostRow(row: RawPostRow) {
     postType: row.post_type,
     content: row.content,
     attachments: parsedAttachments,
+    isBookmarked: Boolean(row.has_bookmarked),
     stats: {
       likesCount: Number(row.likes_count ?? 0),
       commentsCount: Number(row.comments_count ?? 0),
       hasLiked: Boolean(row.has_liked),
+      hasBookmarked: Boolean(row.has_bookmarked),
     },
     moderationStatus: row.moderation_status,
     createdAt: new Date(row.created_at).toISOString(),
@@ -287,7 +291,11 @@ router.get(
                 EXISTS (
                   SELECT 1 FROM post_reactions r2
                   WHERE r2.post_id = p.post_id AND r2.user_id = $${userIdIdx}
-                ) AS has_liked
+                ) AS has_liked,
+                EXISTS (
+                  SELECT 1 FROM post_bookmarks b
+                  WHERE b.post_id = p.post_id AND b.user_id = $${userIdIdx}
+                ) AS has_bookmarked
          FROM posts p
          INNER JOIN users u ON u.user_id = p.author_id
          INNER JOIN profiles pr ON pr.user_id = p.author_id
@@ -432,7 +440,8 @@ router.post(
                 p.moderation_status, p.created_at, p.updated_at,
                 0 AS likes_count,
                 0 AS comments_count,
-                FALSE AS has_liked
+                FALSE AS has_liked,
+                FALSE AS has_bookmarked
          FROM posts p
          INNER JOIN users u ON u.user_id = p.author_id
          INNER JOIN profiles pr ON pr.user_id = p.author_id
@@ -474,7 +483,11 @@ router.get(
                 EXISTS (
                   SELECT 1 FROM post_reactions r2
                   WHERE r2.post_id = p.post_id AND r2.user_id = $2
-                ) AS has_liked
+                ) AS has_liked,
+                EXISTS (
+                  SELECT 1 FROM post_bookmarks b
+                  WHERE b.post_id = p.post_id AND b.user_id = $2
+                ) AS has_bookmarked
          FROM posts p
          INNER JOIN users u ON u.user_id = p.author_id
          INNER JOIN profiles pr ON pr.user_id = p.author_id
@@ -555,7 +568,11 @@ router.patch(
                 EXISTS (
                   SELECT 1 FROM post_reactions r2
                   WHERE r2.post_id = p.post_id AND r2.user_id = $2
-                ) AS has_liked
+                ) AS has_liked,
+                EXISTS (
+                  SELECT 1 FROM post_bookmarks b
+                  WHERE b.post_id = p.post_id AND b.user_id = $2
+                ) AS has_bookmarked
          FROM posts p
          INNER JOIN users u ON u.user_id = p.author_id
          INNER JOIN profiles pr ON pr.user_id = p.author_id
@@ -589,26 +606,131 @@ router.delete(
         throw new NotFoundError('Post not found.');
       }
 
-      if (
-        existing.rows[0].author_id !== userId &&
-        req.user!.role !== 'ADMIN'
-      ) {
+      const isAuthor = existing.rows[0].author_id === userId;
+      const isAdmin = req.user!.role === 'ADMIN';
+
+      if (!isAuthor && !isAdmin) {
         throw new ForbiddenError('You can only delete your own posts.');
       }
 
-      const deletionReason =
-        req.user!.role === 'ADMIN' && existing.rows[0].author_id !== userId
-          ? 'Deleted by administrator'
-          : 'Deleted by author';
+      if (!isAuthor && isAdmin) {
+        const rawReportId = (req.body?.reportId || req.query?.reportId) as
+          | string
+          | undefined;
+        let resolvedReport: { report_id: string; reason: string } | null = null;
+
+        if (rawReportId) {
+          const repCheck = await db.query<{
+            report_id: string;
+            post_id: string;
+            reason: string;
+          }>(
+            `SELECT report_id, post_id, reason
+             FROM post_reports
+             WHERE report_id = $1`,
+            [rawReportId]
+          );
+          if (repCheck.rowCount === 0 || repCheck.rows[0].post_id !== postId) {
+            throw new ForbiddenError(
+              'A valid report for this post is required before an admin can delete it.',
+              'REPORT_REQUIRED'
+            );
+          }
+          resolvedReport = {
+            report_id: repCheck.rows[0].report_id,
+            reason: repCheck.rows[0].reason,
+          };
+        } else {
+          const repCheck = await db.query<{ report_id: string; reason: string }>(
+            `SELECT report_id, reason
+             FROM post_reports
+             WHERE post_id = $1 AND status = 'PENDING'
+             ORDER BY reported_at DESC
+             LIMIT 1`,
+            [postId]
+          );
+          if (repCheck.rowCount === 0) {
+            throw new ForbiddenError(
+              'Admins must submit a report with a reason before deleting another user\'s post.',
+              'REPORT_REQUIRED'
+            );
+          }
+          resolvedReport = repCheck.rows[0];
+        }
+
+        const deletionReason =
+          (typeof req.body?.reason === 'string' && req.body.reason.trim()) ||
+          resolvedReport.reason ||
+          'Deleted by administrator after report';
+
+        await db.withTransaction(async (tx) => {
+          await tx.query(
+            `UPDATE posts
+             SET is_deleted = TRUE,
+                 moderation_status = 'REJECTED',
+                 deleted_at = CURRENT_TIMESTAMP,
+                 deleted_by = $2,
+                 deletion_reason = $3,
+                 updated_at = CURRENT_TIMESTAMP
+             WHERE post_id = $1`,
+            [postId, userId, deletionReason]
+          );
+
+          await tx.query(
+            `UPDATE post_reports
+             SET status = 'RESOLVED',
+                 reviewed_by = $2,
+                 review_note = $3,
+                 reviewed_at = CURRENT_TIMESTAMP
+             WHERE post_id = $1 AND status = 'PENDING'`,
+            [postId, userId, deletionReason]
+          );
+
+          await tx.query(
+            `INSERT INTO post_moderation_actions (post_id, admin_id, action_type, reason)
+             VALUES ($1, $2, 'DELETE_POST', $3)`,
+            [postId, userId, deletionReason]
+          );
+
+          await tx.query(
+            `INSERT INTO admin_audit_logs (admin_id, action_type, target_type, target_id, action_details)
+             VALUES ($1, 'MODERATION_DELETE_POST', 'POST', $2, $3)`,
+            [
+              userId,
+              postId,
+              JSON.stringify({
+                reportId: resolvedReport!.report_id,
+                reason: deletionReason,
+              }),
+            ]
+          );
+        });
+
+        await db.runAsSystem(() =>
+          db.query('DELETE FROM post_bookmarks WHERE post_id = $1', [postId])
+        );
+
+        return sendSuccess(
+          res,
+          { postId, deleted: true, reportId: resolvedReport.report_id },
+          200,
+          'Post deleted successfully.'
+        );
+      }
 
       await db.query(
         `UPDATE posts
          SET is_deleted = TRUE,
              deleted_at = CURRENT_TIMESTAMP,
              deleted_by = $2,
-             deletion_reason = $3
+             deletion_reason = 'Deleted by author',
+             updated_at = CURRENT_TIMESTAMP
          WHERE post_id = $1`,
-        [postId, userId, deletionReason]
+        [postId, userId]
+      );
+
+      await db.runAsSystem(() =>
+        db.query('DELETE FROM post_bookmarks WHERE post_id = $1', [postId])
       );
 
       return sendSuccess(

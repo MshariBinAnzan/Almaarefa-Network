@@ -63,6 +63,128 @@
       return res.data;
     },
 
+    async deletePost(postId, options = {}) {
+      const qs = options.reportId ? `?reportId=${encodeURIComponent(options.reportId)}` : '';
+      const res = await api().delete(`/posts/${postId}${qs}`);
+      return res.data;
+    },
+
+    async getBookmarks({ page = 1, limit = 50 } = {}) {
+      const res = await api().get(`/bookmarks${toQuery({ page, limit })}`);
+      return { posts: res.data || [], meta: res.meta };
+    },
+
+    async addBookmark(postId) {
+      const res = await api().post(`/bookmarks/${postId}`, {});
+      return res.data;
+    },
+
+    async removeBookmark(postId) {
+      const res = await api().delete(`/bookmarks/${postId}`);
+      return res.data;
+    },
+
+    async getChatMessages(roomType, roomId) {
+      const res = await api().get(
+        `/chats/${encodeURIComponent(roomType)}/${encodeURIComponent(roomId)}/messages`
+      );
+      return res.data;
+    },
+
+    async sendChatMessage(roomType, roomId, content) {
+      const res = await api().post(
+        `/chats/${encodeURIComponent(roomType)}/${encodeURIComponent(roomId)}/messages`,
+        { content }
+      );
+      return res.data;
+    },
+
+    subscribeToChat(roomType, roomId, { onMessage, onStatus, onError } = {}) {
+      let aborted = false;
+      let controller = null;
+      let reconnectTimer = null;
+
+      const connect = async () => {
+        if (aborted) return;
+        controller = new AbortController();
+        onStatus?.('connecting');
+
+        const url = `${api().getBaseUrl()}/chats/${encodeURIComponent(roomType)}/${encodeURIComponent(roomId)}/stream`;
+        const token = api().getAccessToken();
+        try {
+          const response = await fetch(url, {
+            method: 'GET',
+            headers: {
+              Accept: 'text/event-stream',
+              ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            },
+            signal: controller.signal,
+          });
+
+          if (!response.ok || !response.body) {
+            if (response.status === 401 || response.status === 403 || response.status === 404) {
+              onStatus?.('disconnected');
+              onError?.(new Error(`Unable to connect to live chat (${response.status})`));
+              return;
+            }
+            throw new Error(`Stream error (${response.status})`);
+          }
+
+          onStatus?.('live');
+          const reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = '';
+
+          while (!aborted) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+
+            const events = buffer.split('\n\n');
+            buffer = events.pop() || '';
+
+            for (const rawEvent of events) {
+              const lines = rawEvent.split(/\r?\n/);
+              let eventName = 'message';
+              const dataLines = [];
+              for (const line of lines) {
+                if (line.startsWith('event:')) {
+                  eventName = line.slice(6).trim();
+                } else if (line.startsWith('data:')) {
+                  dataLines.push(line.slice(5).trim());
+                }
+              }
+              if (eventName === 'message' && dataLines.length > 0) {
+                try {
+                  const parsed = JSON.parse(dataLines.join('\n'));
+                  onMessage?.(parsed);
+                } catch {
+                  // Ignore malformed SSE payload
+                }
+              }
+            }
+          }
+        } catch (err) {
+          if (aborted || err?.name === 'AbortError') return;
+        }
+
+        if (!aborted) {
+          onStatus?.('reconnecting');
+          reconnectTimer = setTimeout(connect, 2500);
+        }
+      };
+
+      connect();
+
+      return {
+        close() {
+          aborted = true;
+          if (reconnectTimer) clearTimeout(reconnectTimer);
+          if (controller) controller.abort();
+        },
+      };
+    },
+
     async getClassGroups({ search, page = 1, limit = 20 } = {}) {
       const res = await api().get(`/class-groups${toQuery({ search, page, limit })}`);
       return res.data || [];
@@ -102,9 +224,22 @@
       return res.data;
     },
 
-    async getEvents({ from, to, clubId } = {}) {
-      const res = await api().get(`/events${toQuery({ from, to, clubId })}`);
+    async getEvents({ from, to, clubId, classGroupId } = {}) {
+      const res = await api().get(`/events${toQuery({ from, to, clubId, classGroupId })}`);
       return res.data || [];
+    },
+
+    async createEvent({ title, description, location, startTime, endTime, clubId = null, classGroupId = null }) {
+      const res = await api().post('/events', {
+        title,
+        description,
+        location,
+        startTime,
+        endTime,
+        clubId,
+        classGroupId,
+      });
+      return res.data;
     },
 
     async rsvpEvent(eventId) {

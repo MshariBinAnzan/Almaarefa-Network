@@ -40,9 +40,9 @@ const registerSchema = z.object({
     .string({ required_error: 'University email is required' })
     .trim()
     .email('Invalid email format')
-    .refine(isAllowedUniversityEmail, {
-      message: 'Email must belong to @mcst.edu.sa domain',
-    }),
+    .refine(isAllowedUniversityEmail, () => ({
+      message: `Email must belong to ${env.allowedEmailDomains.map((d) => `@${d}`).join(', ')} domain`,
+    })),
   password: z
     .string({ required_error: 'Password is required' })
     .min(8, 'Password must be at least 8 characters long')

@@ -18,6 +18,7 @@ services:
       - ./database/migrations/003_supabase_auth_and_rls.sql:/docker-entrypoint-initdb.d/003_supabase_auth_and_rls.sql:ro
       - ./database/migrations/004_multi_semester_class_groups.sql:/docker-entrypoint-initdb.d/004_multi_semester_class_groups.sql:ro
       - ./database/migrations/005_rls_policies.sql:/docker-entrypoint-initdb.d/005_rls_policies.sql:ro
+      - ./database/migrations/006_bookmarks_chat_and_events.sql:/docker-entrypoint-initdb.d/006_bookmarks_chat_and_events.sql:ro
     healthcheck:
       test: ['CMD-SHELL', 'pg_isready -U postgres -d almaarefa_network']
       interval: 5s

@@ -16,34 +16,59 @@ const router = Router();
 
 const createEventSchema = z
   .object({
-    clubId: z.string().uuid('Club ID must be a valid UUID'),
-    title: z.string().trim().min(3).max(200),
-    description: z.string().trim().min(5).max(3000),
-    location: z.string().trim().min(2).max(255),
-    startTime: z.string().datetime({ message: 'startTime must be a valid ISO date' }),
-    endTime: z.string().datetime({ message: 'endTime must be a valid ISO date' }),
+    clubId: z
+      .string()
+      .uuid('Club ID must be a valid UUID')
+      .nullable()
+      .optional(),
+    classGroupId: z
+      .string()
+      .uuid('Class Group ID must be a valid UUID')
+      .nullable()
+      .optional(),
+    title: z
+      .string({ required_error: 'Event title is required' })
+      .trim()
+      .min(2, 'Title must be at least 2 characters')
+      .max(200, 'Title cannot exceed 200 characters'),
+    description: z.string().trim().max(3000).optional().default(''),
+    location: z.string().trim().max(255).optional().default(''),
+    startTime: z
+      .string({ required_error: 'Start time is required' })
+      .datetime({ offset: true, message: 'startTime must be a valid ISO date' }),
+    endTime: z
+      .string({ required_error: 'End time is required' })
+      .datetime({ offset: true, message: 'endTime must be a valid ISO date' }),
+  })
+  .refine((data) => !(data.clubId && data.classGroupId), {
+    message: 'An event cannot belong to both a club and a course group',
+    path: ['clubId'],
   })
   .refine(
-    (data) => new Date(data.endTime).getTime() > new Date(data.startTime).getTime(),
+    (data) =>
+      new Date(data.endTime).getTime() > new Date(data.startTime).getTime(),
     {
-      message: 'endTime must be after startTime',
+      message: 'End time must be after start time',
       path: ['endTime'],
     }
   );
 
 const updateEventSchema = z.object({
-  title: z.string().trim().min(3).max(200).optional(),
-  description: z.string().trim().min(5).max(3000).optional(),
-  location: z.string().trim().min(2).max(255).optional(),
-  startTime: z.string().datetime().optional(),
-  endTime: z.string().datetime().optional(),
+  title: z.string().trim().min(2).max(200).optional(),
+  description: z.string().trim().max(3000).optional(),
+  location: z.string().trim().max(255).optional(),
+  startTime: z.string().datetime({ offset: true }).optional(),
+  endTime: z.string().datetime({ offset: true }).optional(),
 });
 
 function formatEventRow(row: {
   event_id: string;
-  club_id: string;
-  club_name: string;
-  club_logo_url: string | null;
+  club_id: string | null;
+  club_name?: string | null;
+  club_logo_url?: string | null;
+  class_group_id?: string | null;
+  class_group_title?: string | null;
+  created_by?: string | null;
   title: string;
   description: string;
   location: string;
@@ -55,16 +80,21 @@ function formatEventRow(row: {
 }) {
   return {
     eventId: row.event_id,
-    clubId: row.club_id,
-    clubName: row.club_name,
-    clubLogoUrl: row.club_logo_url,
+    clubId: row.club_id ?? null,
+    clubName: row.club_name ?? null,
+    clubLogoUrl: row.club_logo_url ?? null,
+    classGroupId: row.class_group_id ?? null,
+    classGroupTitle: row.class_group_title ?? null,
+    createdBy: row.created_by ?? null,
     title: row.title,
     description: row.description,
-    club: {
-      clubId: row.club_id,
-      name: row.club_name,
-      logoUrl: row.club_logo_url,
-    },
+    club: row.club_id
+      ? {
+          clubId: row.club_id,
+          name: row.club_name || 'Campus Club',
+          logoUrl: row.club_logo_url ?? null,
+        }
+      : null,
     location: row.location,
     startTime: new Date(row.start_time).toISOString(),
     endTime: new Date(row.end_time).toISOString(),
@@ -88,6 +118,8 @@ router.get(
       const clubId = (req.query.clubId || req.query.club_id) as
         | string
         | undefined;
+      const classGroupId = (req.query.classGroupId ||
+        req.query.class_group_id) as string | undefined;
 
       const conditions: string[] = [];
       const params: unknown[] = [];
@@ -119,15 +151,23 @@ router.get(
         conditions.push(`e.club_id = $${params.length}`);
       }
 
+      if (classGroupId) {
+        params.push(classGroupId);
+        conditions.push(`e.class_group_id = $${params.length}`);
+      }
+
       const whereSql =
         conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
       const userIdParamIdx = params.length + 1;
 
       const listRes = await db.query<{
         event_id: string;
-        club_id: string;
-        club_name: string;
+        club_id: string | null;
+        club_name: string | null;
         club_logo_url: string | null;
+        class_group_id: string | null;
+        class_group_title: string | null;
+        created_by: string | null;
         title: string;
         description: string;
         location: string;
@@ -137,8 +177,9 @@ router.get(
         rsvp_count: string;
         has_rsvp: boolean;
       }>(
-        `SELECT e.event_id, e.club_id,
+        `SELECT e.event_id, e.club_id, e.class_group_id, e.created_by,
                 c.name AS club_name, c.logo_url AS club_logo_url,
+                cg.title AS class_group_title,
                 e.title, e.description, e.location, e.start_time, e.end_time, e.created_at,
                 (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS rsvp_count,
                 EXISTS (
@@ -146,7 +187,8 @@ router.get(
                   WHERE r2.event_id = e.event_id AND r2.user_id = $${userIdParamIdx}
                 ) AS has_rsvp
          FROM campus_events e
-         INNER JOIN clubs c ON c.club_id = e.club_id
+         LEFT JOIN clubs c ON c.club_id = e.club_id
+         LEFT JOIN class_group cg ON cg.group_id = e.class_group_id
          ${whereSql}
          ORDER BY e.start_time ASC`,
         [...params, userId]
@@ -171,9 +213,12 @@ router.get(
 
       const resEvent = await db.query<{
         event_id: string;
-        club_id: string;
-        club_name: string;
+        club_id: string | null;
+        club_name: string | null;
         club_logo_url: string | null;
+        class_group_id: string | null;
+        class_group_title: string | null;
+        created_by: string | null;
         title: string;
         description: string;
         location: string;
@@ -183,8 +228,9 @@ router.get(
         rsvp_count: string;
         has_rsvp: boolean;
       }>(
-        `SELECT e.event_id, e.club_id,
+        `SELECT e.event_id, e.club_id, e.class_group_id, e.created_by,
                 c.name AS club_name, c.logo_url AS club_logo_url,
+                cg.title AS class_group_title,
                 e.title, e.description, e.location, e.start_time, e.end_time, e.created_at,
                 (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS rsvp_count,
                 EXISTS (
@@ -192,7 +238,8 @@ router.get(
                   WHERE r2.event_id = e.event_id AND r2.user_id = $2
                 ) AS has_rsvp
          FROM campus_events e
-         INNER JOIN clubs c ON c.club_id = e.club_id
+         LEFT JOIN clubs c ON c.club_id = e.club_id
+         LEFT JOIN class_group cg ON cg.group_id = e.class_group_id
          WHERE e.event_id = $1`,
         [eventId, userId]
       );
@@ -216,35 +263,87 @@ router.post(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const userId = req.user!.userId;
-      const { clubId, title, description, location, startTime, endTime } =
-        req.body;
+      const {
+        clubId = null,
+        classGroupId = null,
+        title,
+        description = '',
+        location = '',
+        startTime,
+        endTime,
+      } = req.body;
 
-      const clubRes = await db.query<{
+      let club: {
         club_id: string;
         name: string;
         logo_url: string | null;
-        status: string;
-      }>(
-        'SELECT club_id, name, logo_url, status FROM clubs WHERE club_id = $1',
-        [clubId]
-      );
-      if (clubRes.rowCount === 0) {
-        throw new NotFoundError('Club not found.');
-      }
-      if (clubRes.rows[0].status !== 'ACTIVE') {
-        throw new ConflictError('Cannot publish events for a suspended club.');
-      }
+      } | null = null;
+      let classGroup: {
+        group_id: string;
+        title: string;
+      } | null = null;
 
-      const allowed = await canManageClub(clubId, userId, req.user!.role);
-      if (!allowed) {
-        throw new ForbiddenError(
-          'Only club leaders or administrators can publish events for this club.'
+      if (clubId) {
+        const clubRes = await db.query<{
+          club_id: string;
+          name: string;
+          logo_url: string | null;
+          status: string;
+        }>(
+          'SELECT club_id, name, logo_url, status FROM clubs WHERE club_id = $1',
+          [clubId]
         );
+        if (clubRes.rowCount === 0) {
+          throw new NotFoundError('Club not found.');
+        }
+        if (clubRes.rows[0].status !== 'ACTIVE') {
+          throw new ConflictError('Cannot publish events for a suspended club.');
+        }
+
+        const allowed = await canManageClub(clubId, userId, req.user!.role);
+        if (!allowed) {
+          throw new ForbiddenError(
+            'Only club leaders or administrators can publish events for this club.'
+          );
+        }
+        club = clubRes.rows[0];
+      } else if (classGroupId) {
+        const groupRes = await db.query<{
+          group_id: string;
+          title: string;
+          status: string;
+        }>(
+          'SELECT group_id, title, status FROM class_group WHERE group_id = $1',
+          [classGroupId]
+        );
+        if (groupRes.rowCount === 0) {
+          throw new NotFoundError('Course group not found.');
+        }
+        if (groupRes.rows[0].status !== 'ACTIVE') {
+          throw new ConflictError(
+            'Cannot publish events for an archived course group.'
+          );
+        }
+        if (req.user!.role !== 'ADMIN' && req.user!.role !== 'FACULTY') {
+          const memberCheck = await db.query(
+            `SELECT membership_id FROM class_group_members
+             WHERE group_id = $1 AND user_id = $2`,
+            [classGroupId, userId]
+          );
+          if (memberCheck.rowCount === 0) {
+            throw new ForbiddenError(
+              'You must be enrolled in this course group to create an event for it.'
+            );
+          }
+        }
+        classGroup = groupRes.rows[0];
       }
 
       const inserted = await db.query<{
         event_id: string;
-        club_id: string;
+        club_id: string | null;
+        class_group_id: string | null;
+        created_by: string | null;
         title: string;
         description: string;
         location: string;
@@ -252,40 +351,51 @@ router.post(
         end_time: Date | string;
         created_at: Date | string;
       }>(
-        `INSERT INTO campus_events (club_id, created_by, title, description, location, start_time, end_time)
-         VALUES ($1, $2, $3, $4, $5, $6, $7)
-         RETURNING event_id, club_id, title, description, location, start_time, end_time, created_at`,
-        [clubId, userId, title, description, location, startTime, endTime]
+        `INSERT INTO campus_events (club_id, class_group_id, created_by, title, description, location, start_time, end_time)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+         RETURNING event_id, club_id, class_group_id, created_by, title, description, location, start_time, end_time, created_at`,
+        [
+          clubId,
+          classGroupId,
+          userId,
+          title,
+          description,
+          location || 'Campus',
+          startTime,
+          endTime,
+        ]
       );
 
       const ev = inserted.rows[0];
-      const club = clubRes.rows[0];
 
-      // Notify active club members in a single batched query respecting preferences
-      await db.query(
-        `INSERT INTO notifications (user_id, type, title, message, reference_type, reference_id)
-         SELECT m.user_id, 'CLUB_EVENT', $3, $4, 'EVENT', $5
-         FROM club_members m
-         LEFT JOIN notification_preferences np ON np.user_id = m.user_id
-         WHERE m.club_id = $1
-           AND m.status = 'ACTIVE'
-           AND m.user_id != $2
-           AND COALESCE(np.club_events, TRUE) = TRUE`,
-        [
-          clubId,
-          userId,
-          `New Event: ${title}`,
-          `${club.name} scheduled "${title}" at ${location}.`,
-          ev.event_id,
-        ]
-      );
+      // Notify active club members when a club event is created
+      if (clubId && club) {
+        await db.query(
+          `INSERT INTO notifications (user_id, type, title, message, reference_type, reference_id)
+           SELECT m.user_id, 'CLUB_EVENT', $3, $4, 'EVENT', $5
+           FROM club_members m
+           LEFT JOIN notification_preferences np ON np.user_id = m.user_id
+           WHERE m.club_id = $1
+             AND m.status = 'ACTIVE'
+             AND m.user_id != $2
+             AND COALESCE(np.club_events, TRUE) = TRUE`,
+          [
+            clubId,
+            userId,
+            `New Event: ${title}`,
+            `${club.name} scheduled "${title}" at ${location || 'Campus'}.`,
+            ev.event_id,
+          ]
+        );
+      }
 
       return sendCreated(
         res,
         formatEventRow({
           ...ev,
-          club_name: club.name,
-          club_logo_url: club.logo_url,
+          club_name: club?.name ?? null,
+          club_logo_url: club?.logo_url ?? null,
+          class_group_title: classGroup?.title ?? null,
           rsvp_count: 0,
           has_rsvp: false,
         })
@@ -308,14 +418,15 @@ router.patch(
 
       const existing = await db.query<{
         event_id: string;
-        club_id: string;
+        club_id: string | null;
+        created_by: string | null;
         title: string;
         description: string;
         location: string;
         start_time: Date | string;
         end_time: Date | string;
       }>(
-        `SELECT event_id, club_id, title, description, location, start_time, end_time
+        `SELECT event_id, club_id, created_by, title, description, location, start_time, end_time
          FROM campus_events
          WHERE event_id = $1`,
         [eventId]
@@ -326,14 +437,12 @@ router.patch(
       }
 
       const curr = existing.rows[0];
-      const allowed = await canManageClub(
-        curr.club_id,
-        userId,
-        req.user!.role
-      );
+      const allowed = curr.club_id
+        ? await canManageClub(curr.club_id, userId, req.user!.role)
+        : curr.created_by === userId || req.user!.role === 'ADMIN';
       if (!allowed) {
         throw new ForbiddenError(
-          'Only club leaders or administrators can update this event.'
+          'You do not have permission to update this event.'
         );
       }
 
@@ -367,9 +476,12 @@ router.patch(
 
       const updated = await db.query<{
         event_id: string;
-        club_id: string;
-        club_name: string;
+        club_id: string | null;
+        club_name: string | null;
         club_logo_url: string | null;
+        class_group_id: string | null;
+        class_group_title: string | null;
+        created_by: string | null;
         title: string;
         description: string;
         location: string;
@@ -379,8 +491,9 @@ router.patch(
         rsvp_count: string;
         has_rsvp: boolean;
       }>(
-        `SELECT e.event_id, e.club_id,
+        `SELECT e.event_id, e.club_id, e.class_group_id, e.created_by,
                 c.name AS club_name, c.logo_url AS club_logo_url,
+                cg.title AS class_group_title,
                 e.title, e.description, e.location, e.start_time, e.end_time, e.created_at,
                 (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS rsvp_count,
                 EXISTS (
@@ -388,7 +501,8 @@ router.patch(
                   WHERE r2.event_id = e.event_id AND r2.user_id = $2
                 ) AS has_rsvp
          FROM campus_events e
-         INNER JOIN clubs c ON c.club_id = e.club_id
+         LEFT JOIN clubs c ON c.club_id = e.club_id
+         LEFT JOIN class_group cg ON cg.group_id = e.class_group_id
          WHERE e.event_id = $1`,
         [eventId, userId]
       );
@@ -407,22 +521,24 @@ router.delete(
   async (req: Request, res: Response, next: NextFunction) => {
     try {
       const { eventId } = req.params;
-      const existing = await db.query<{ event_id: string; club_id: string }>(
-        'SELECT event_id, club_id FROM campus_events WHERE event_id = $1',
-        [eventId]
-      );
+      const existing = await db.query<{
+        event_id: string;
+        club_id: string | null;
+        created_by: string | null;
+      }>('SELECT event_id, club_id, created_by FROM campus_events WHERE event_id = $1', [
+        eventId,
+      ]);
       if (existing.rowCount === 0) {
         throw new NotFoundError('Campus event not found.');
       }
 
-      const allowed = await canManageClub(
-        existing.rows[0].club_id,
-        req.user!.userId,
-        req.user!.role
-      );
+      const evRow = existing.rows[0];
+      const allowed = evRow.club_id
+        ? await canManageClub(evRow.club_id, req.user!.userId, req.user!.role)
+        : evRow.created_by === req.user!.userId || req.user!.role === 'ADMIN';
       if (!allowed) {
         throw new ForbiddenError(
-          'Only club leaders or administrators can delete this event.'
+          'You do not have permission to delete this event.'
         );
       }
 

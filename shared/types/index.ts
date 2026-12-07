@@ -259,20 +259,40 @@ export interface PostAuthor {
 
 export interface Post {
   postId: string;
+  authorId?: string;
   author: PostAuthor;
   clubId?: string | null;
   classGroupId?: string | null;
   postType: PostType;
   content: string;
   attachments?: PostAttachment[];
+  isBookmarked?: boolean;
+  bookmarkedAt?: string;
   stats: {
     likesCount: number;
     commentsCount: number;
     hasLiked: boolean;
+    hasBookmarked?: boolean;
   };
   moderationStatus?: ModerationStatus;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface ChatMessage {
+  messageId: string;
+  roomType: 'course' | 'club';
+  roomId: string;
+  senderId: string;
+  sender: {
+    userId: string;
+    fullName: string;
+    username: string;
+    avatarUrl?: string | null;
+    role?: UserRole;
+  };
+  content: string;
+  createdAt: string;
 }
 
 export interface PostComment {
@@ -286,14 +306,17 @@ export interface PostComment {
 
 export interface CampusEvent {
   eventId: string;
-  clubId?: string;
-  clubName?: string;
+  clubId?: string | null;
+  clubName?: string | null;
   clubLogoUrl?: string | null;
+  classGroupId?: string | null;
+  classGroupTitle?: string | null;
+  createdBy?: string | null;
   club: {
     clubId: string;
     name: string;
     logoUrl?: string | null;
-  };
+  } | null;
   title: string;
   description: string;
   location: string;

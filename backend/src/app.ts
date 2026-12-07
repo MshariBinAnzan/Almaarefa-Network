@@ -29,6 +29,8 @@ import {
 } from './modules/moderation/moderation.routes.js';
 import uploadsRouter from './modules/uploads/uploads.routes.js';
 import notificationsRouter from './modules/notifications/notifications.routes.js';
+import bookmarksRouter from './modules/bookmarks/bookmarks.routes.js';
+import chatRouter from './modules/chat/chat.routes.js';
 
 function resolveFrontendDir(): string | null {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -203,6 +205,8 @@ export function createApp(): Application {
   api.use('/admin', adminRouter);
   api.use('/uploads', uploadsRouter);
   api.use('/notifications', notificationsRouter);
+  api.use('/bookmarks', bookmarksRouter);
+  api.use('/chats', chatRouter);
 
   app.use(env.apiPrefix, api);
 
