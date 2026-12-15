@@ -26,6 +26,7 @@ interface RawBookmarkedPostRow {
   author_avatar_url: string | null;
   author_is_verified: boolean;
   author_department_name: string | null;
+  author_department_code: string | null;
   club_id: string | null;
   class_group_id: string | null;
   post_type: PostType;
@@ -62,6 +63,7 @@ function formatBookmarkedPost(row: RawBookmarkedPostRow) {
       avatarUrl: row.author_avatar_url,
       isVerified: Boolean(row.author_is_verified),
       departmentName: row.author_department_name || 'Almaarefa University',
+      departmentCode: row.author_department_code || null,
     },
     clubId: row.club_id,
     classGroupId: row.class_group_id,
@@ -112,6 +114,7 @@ router.get(
                 pr.avatar_url AS author_avatar_url,
                 u.is_verified AS author_is_verified,
                 d.name AS author_department_name,
+                d.code AS author_department_code,
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 b.created_at AS bookmarked_at,

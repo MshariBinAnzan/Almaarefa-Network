@@ -23,9 +23,29 @@
       return res.data || [];
     },
 
-    async getPosts({ feedType = 'all', postType, search, page = 1, limit = 20 } = {}) {
+    async getPosts({
+      feedType = 'all',
+      targetId,
+      classGroupId,
+      clubId,
+      authorId,
+      postType,
+      search,
+      page = 1,
+      limit = 20,
+    } = {}) {
       const res = await api().get(
-        `/posts${toQuery({ feedType, postType, search, page, limit })}`
+        `/posts${toQuery({
+          feedType,
+          targetId,
+          classGroupId,
+          clubId,
+          authorId,
+          postType,
+          search,
+          page,
+          limit,
+        })}`
       );
       return { posts: res.data || [], meta: res.meta };
     },
@@ -37,6 +57,15 @@
         attachments,
         classGroupId,
         clubId,
+      });
+      return res.data;
+    },
+
+    async updatePost(postId, { content, postType, attachments }) {
+      const res = await api().patch(`/posts/${encodeURIComponent(postId)}`, {
+        ...(content !== undefined ? { content } : {}),
+        ...(postType !== undefined ? { postType } : {}),
+        ...(attachments !== undefined ? { attachments } : {}),
       });
       return res.data;
     },
@@ -91,10 +120,10 @@
       return res.data;
     },
 
-    async sendChatMessage(roomType, roomId, content) {
+    async sendChatMessage(roomType, roomId, content, attachments = []) {
       const res = await api().post(
         `/chats/${encodeURIComponent(roomType)}/${encodeURIComponent(roomId)}/messages`,
-        { content }
+        { content, attachments }
       );
       return res.data;
     },
@@ -190,6 +219,30 @@
       return res.data || [];
     },
 
+    async getClassGroup(groupId) {
+      const res = await api().get(`/class-groups/${encodeURIComponent(groupId)}`);
+      return res.data;
+    },
+
+    async getClassGroupFiles(groupId, { search, type = 'all', page = 1, limit = 50 } = {}) {
+      const res = await api().get(
+        `/class-groups/${encodeURIComponent(groupId)}/files${toQuery({
+          search,
+          type,
+          page,
+          limit,
+        })}`
+      );
+      return { files: res.data || [], meta: res.meta };
+    },
+
+    async getClassGroupMembers(groupId, { page = 1, limit = 50 } = {}) {
+      const res = await api().get(
+        `/class-groups/${encodeURIComponent(groupId)}/members${toQuery({ page, limit })}`
+      );
+      return { members: res.data || [], meta: res.meta };
+    },
+
     async joinClassGroup(groupId) {
       const res = await api().post(`/class-groups/${groupId}/join`, {});
       return res.data;
@@ -203,6 +256,31 @@
     async getClubs({ search, category, page = 1, limit = 20 } = {}) {
       const res = await api().get(`/clubs${toQuery({ search, category, page, limit })}`);
       return res.data || [];
+    },
+
+    async getClub(clubId) {
+      const res = await api().get(`/clubs/${encodeURIComponent(clubId)}`);
+      return res.data;
+    },
+
+    async getClubMembers(clubId, { page = 1, limit = 50 } = {}) {
+      const res = await api().get(
+        `/clubs/${encodeURIComponent(clubId)}/members${toQuery({ page, limit })}`
+      );
+      return { members: res.data || [], meta: res.meta };
+    },
+
+    async getClubFiles(clubId, { search, type = 'all', source = 'all', page = 1, limit = 50 } = {}) {
+      const res = await api().get(
+        `/clubs/${encodeURIComponent(clubId)}/files${toQuery({
+          search,
+          type,
+          source,
+          page,
+          limit,
+        })}`
+      );
+      return { files: res.data || [], meta: res.meta };
     },
 
     async joinClub(clubId) {
@@ -242,26 +320,46 @@
       return res.data;
     },
 
-    async rsvpEvent(eventId) {
-      const res = await api().post(`/events/${eventId}/rsvp`, {});
+    async markEventGoing(eventId) {
+      const res = await api().post(`/events/${eventId}/going`, {});
       return res.data;
     },
 
-    async cancelRsvp(eventId) {
-      const res = await api().delete(`/events/${eventId}/rsvp`);
+    async cancelEventGoing(eventId) {
+      const res = await api().delete(`/events/${eventId}/going`);
       return res.data;
     },
 
-    async getVerificationStatus() {
-      const res = await api().get('/verification/status');
+    async getProfile(userId) {
+      const path = userId ? `/profiles/${encodeURIComponent(userId)}` : '/profiles/me';
+      const res = await api().get(path);
       return res.data;
     },
 
-    async submitVerification({ submittedStudentId, proofDocumentUrl }) {
-      const res = await api().post('/verification/submit', {
-        submittedStudentId,
-        proofDocumentUrl,
-      });
+    async updateMyProfile(payload) {
+      const res = await api().patch('/profiles/me', payload);
+      return res.data;
+    },
+
+    async getProfilePosts(userId, { page = 1, limit = 20 } = {}) {
+      const res = await api().get(
+        `/profiles/${encodeURIComponent(userId)}/posts${toQuery({ page, limit })}`
+      );
+      return { posts: res.data || [], meta: res.meta };
+    },
+
+    async searchProfiles(q, limit = 8) {
+      const res = await api().get(`/profiles/search${toQuery({ q, limit })}`);
+      return res.data || [];
+    },
+
+    async followUser(userId) {
+      const res = await api().post(`/profiles/${encodeURIComponent(userId)}/follow`, {});
+      return res.data;
+    },
+
+    async unfollowUser(userId) {
+      const res = await api().delete(`/profiles/${encodeURIComponent(userId)}/follow`);
       return res.data;
     },
 
@@ -277,21 +375,6 @@
         actionType,
         reason,
         suspendUser,
-      });
-      return res.data;
-    },
-
-    async getAdminVerifications(status = 'PENDING', page = 1, limit = 20) {
-      const res = await api().get(
-        `/admin/verifications${toQuery({ status, page, limit })}`
-      );
-      return res.data || [];
-    },
-
-    async reviewVerification(requestId, status, reviewerNote = null) {
-      const res = await api().patch(`/admin/verifications/${requestId}`, {
-        status,
-        reviewerNote,
       });
       return res.data;
     },

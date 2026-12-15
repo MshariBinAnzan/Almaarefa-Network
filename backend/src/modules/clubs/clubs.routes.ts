@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { db } from '../../config/db.js';
+import { env } from '../../config/env.js';
 import { authenticate } from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
 import {
@@ -16,6 +17,10 @@ import {
 } from '../../utils/response.js';
 import { ClubStatus } from '../../../../shared/types/index.js';
 import { notificationsService } from '../notifications/notifications.service.js';
+import {
+  isActiveClubMemberOrAdmin,
+  serveStoredFile,
+} from '../uploads/uploads.routes.js';
 
 const router = Router();
 
@@ -136,6 +141,7 @@ router.get(
         created_at: Date | string;
         updated_at: Date | string;
         members_count: string;
+        files_count: string;
         is_member: boolean;
         can_manage: boolean;
         has_pending_request: boolean;
@@ -143,6 +149,20 @@ router.get(
         `SELECT c.club_id, c.created_by, c.name, c.category, c.description, c.logo_url,
                 c.status, c.created_at, c.updated_at,
                 (SELECT COUNT(*)::text FROM club_members m WHERE m.club_id = c.club_id AND m.status = 'ACTIVE') AS members_count,
+                (SELECT COUNT(*)::text
+                 FROM club_files f
+                 LEFT JOIN posts p ON p.post_id = f.post_id
+                 LEFT JOIN chat_messages cm ON cm.message_id = f.chat_message_id
+                 WHERE f.club_id = c.club_id
+                   AND (
+                     (f.source = 'POST' AND f.visibility = 'PUBLIC' AND p.post_id IS NOT NULL AND p.is_deleted = FALSE AND p.moderation_status = 'APPROVED')
+                     OR (
+                       f.source = 'CHAT' AND cm.message_id IS NOT NULL AND (
+                         EXISTS (SELECT 1 FROM users ux WHERE ux.user_id = $${userIdParamIdx} AND ux.role = 'ADMIN')
+                         OR EXISTS (SELECT 1 FROM club_members mx WHERE mx.club_id = c.club_id AND mx.user_id = $${userIdParamIdx} AND mx.status = 'ACTIVE')
+                       )
+                     )
+                   )) AS files_count,
                 EXISTS (
                   SELECT 1 FROM club_members m2
                   WHERE m2.club_id = c.club_id AND m2.user_id = $${userIdParamIdx} AND m2.status = 'ACTIVE'
@@ -173,6 +193,7 @@ router.get(
         logoUrl: c.logo_url,
         status: c.status,
         membersCount: Number(c.members_count ?? 0),
+        filesCount: Number(c.files_count ?? 0),
         isMember: Boolean(c.is_member),
         canManage: req.user!.role === 'ADMIN' || Boolean(c.can_manage),
         membershipStatus: c.is_member
@@ -327,16 +348,39 @@ router.get(
         created_at: Date | string;
         updated_at: Date | string;
         members_count: string;
+        files_count: string;
         is_member: boolean;
+        can_manage: boolean;
         has_pending_request: boolean;
       }>(
         `SELECT c.club_id, c.created_by, c.name, c.category, c.description, c.logo_url,
                 c.status, c.created_at, c.updated_at,
                 (SELECT COUNT(*)::text FROM club_members m WHERE m.club_id = c.club_id AND m.status = 'ACTIVE') AS members_count,
+                (SELECT COUNT(*)::text
+                 FROM club_files f
+                 LEFT JOIN posts p ON p.post_id = f.post_id
+                 LEFT JOIN chat_messages cm ON cm.message_id = f.chat_message_id
+                 WHERE f.club_id = c.club_id
+                   AND (
+                     (f.source = 'POST' AND f.visibility = 'PUBLIC' AND p.post_id IS NOT NULL AND p.is_deleted = FALSE AND p.moderation_status = 'APPROVED')
+                     OR (
+                       f.source = 'CHAT' AND cm.message_id IS NOT NULL AND (
+                         EXISTS (SELECT 1 FROM users ux WHERE ux.user_id = $2 AND ux.role = 'ADMIN')
+                         OR EXISTS (SELECT 1 FROM club_members mx WHERE mx.club_id = c.club_id AND mx.user_id = $2 AND mx.status = 'ACTIVE')
+                       )
+                     )
+                   )) AS files_count,
                 EXISTS (
                   SELECT 1 FROM club_members m2
                   WHERE m2.club_id = c.club_id AND m2.user_id = $2 AND m2.status = 'ACTIVE'
                 ) AS is_member,
+                EXISTS (
+                  SELECT 1 FROM club_members m3
+                  WHERE m3.club_id = c.club_id
+                    AND m3.user_id = $2
+                    AND m3.status = 'ACTIVE'
+                    AND UPPER(m3.member_role) IN ('PRESIDENT', 'LEADER', 'OFFICER', 'ADMIN')
+                ) AS can_manage,
                 EXISTS (
                   SELECT 1 FROM club_join_requests jr
                   WHERE jr.club_id = c.club_id AND jr.user_id = $2 AND jr.status = 'PENDING'
@@ -359,7 +403,9 @@ router.get(
         logoUrl: c.logo_url,
         status: c.status,
         membersCount: Number(c.members_count ?? 0),
+        filesCount: Number(c.files_count ?? 0),
         isMember: Boolean(c.is_member),
+        canManage: req.user!.role === 'ADMIN' || Boolean(c.can_manage),
         membershipStatus: c.is_member
           ? 'ACTIVE'
           : c.has_pending_request
@@ -646,14 +692,17 @@ router.get(
         full_name: string;
         username: string;
         avatar_url: string | null;
+        department_code: string | null;
         is_verified: boolean;
       }>(
         `SELECT m.membership_id, m.club_id, m.user_id, m.member_role, m.status, m.joined_at,
                 p.full_name, p.username, p.avatar_url,
+                d.code AS department_code,
                 u.is_verified
          FROM club_members m
          INNER JOIN users u ON u.user_id = m.user_id
          INNER JOIN profiles p ON p.user_id = m.user_id
+         LEFT JOIN departments d ON d.department_id = p.department_id
          WHERE m.club_id = $1 AND m.status = 'ACTIVE'
          ORDER BY m.joined_at ASC
          LIMIT $2 OFFSET $3`,
@@ -667,6 +716,7 @@ router.get(
         fullName: m.full_name,
         username: m.username,
         avatarUrl: m.avatar_url,
+        departmentCode: m.department_code,
         isVerified: m.is_verified,
         memberRole: m.member_role,
         status: m.status,
@@ -674,6 +724,267 @@ router.get(
       }));
 
       return sendPaginated(res, members, page, limit, totalCount);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/v1/clubs/:clubId/files
+router.get(
+  '/:clubId/files',
+  authenticate,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { clubId } = req.params;
+      const { page, limit, offset } = parsePaginationParams(
+        req.query as Record<string, unknown>,
+        30
+      );
+      const search = (req.query.search as string | undefined)?.trim();
+      const type = ((req.query.type as string | undefined) || 'all')
+        .trim()
+        .toLowerCase();
+      const source = ((req.query.source as string | undefined) || 'all')
+        .trim()
+        .toLowerCase();
+
+      const clubCheck = await db.query(
+        'SELECT club_id FROM clubs WHERE club_id = $1',
+        [clubId]
+      );
+      if (clubCheck.rowCount === 0) {
+        throw new NotFoundError('Club not found.');
+      }
+
+      const isMemberOrAdmin = await isActiveClubMemberOrAdmin(
+        clubId,
+        req.user!.userId,
+        req.user!.role
+      );
+
+      if (source === 'chat' && !isMemberOrAdmin) {
+        throw new ForbiddenError(
+          'Only active club members and administrators can view private club chat files.',
+          'CLUB_FILE_FORBIDDEN'
+        );
+      }
+
+      const conditions: string[] = [
+        'f.club_id = $1',
+        `((f.source = 'POST' AND p.post_id IS NOT NULL AND p.is_deleted = FALSE AND p.moderation_status = 'APPROVED') OR (f.source = 'CHAT' AND cm.message_id IS NOT NULL))`,
+      ];
+      const params: unknown[] = [clubId];
+
+      if (!isMemberOrAdmin) {
+        conditions.push(`f.visibility = 'PUBLIC' AND f.source = 'POST'`);
+      } else if (source === 'post') {
+        conditions.push(`f.source = 'POST'`);
+      } else if (source === 'chat') {
+        conditions.push(`f.source = 'CHAT'`);
+      }
+
+      if (type === 'pdf') {
+        conditions.push(
+          `(f.mime_type = 'application/pdf' OR LOWER(f.file_name) LIKE '%.pdf')`
+        );
+      } else if (type === 'image') {
+        conditions.push(`f.attachment_type = 'IMAGE'`);
+      } else if (type === 'document') {
+        conditions.push(`f.attachment_type = 'DOCUMENT'`);
+      }
+
+      if (search) {
+        params.push(`%${search}%`);
+        conditions.push(
+          `(f.file_name ILIKE $${params.length} OR f.mime_type ILIKE $${params.length} OR pr.full_name ILIKE $${params.length})`
+        );
+      }
+
+      const whereSql = `WHERE ${conditions.join(' AND ')}`;
+
+      const countRes = await db.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count
+         FROM club_files f
+         LEFT JOIN posts p ON p.post_id = f.post_id
+         LEFT JOIN chat_messages cm ON cm.message_id = f.chat_message_id
+         INNER JOIN profiles pr ON pr.user_id = f.uploaded_by
+         ${whereSql}`,
+        params
+      );
+      const totalCount = Number(countRes.rows[0]?.count ?? 0);
+
+      const limitIdx = params.length + 1;
+      const offsetIdx = params.length + 2;
+
+      const listRes = await db.query<{
+        file_id: string;
+        club_id: string;
+        post_id: string | null;
+        chat_message_id: string | null;
+        upload_id: string | null;
+        source: 'POST' | 'CHAT';
+        visibility: 'PUBLIC' | 'CLUB_PRIVATE';
+        file_name: string;
+        file_url: string;
+        mime_type: string;
+        attachment_type: 'IMAGE' | 'DOCUMENT';
+        size_bytes: string | number;
+        created_at: Date | string;
+        uploaded_by: string;
+        uploader_full_name: string;
+        uploader_username: string;
+        uploader_avatar_url: string | null;
+        uploader_department_code: string | null;
+        preview_content: string | null;
+      }>(
+        `SELECT f.file_id, f.club_id, f.post_id, f.chat_message_id, f.upload_id,
+                f.source, f.visibility, f.file_name, f.file_url,
+                f.mime_type, f.attachment_type, f.size_bytes, f.created_at,
+                f.uploaded_by,
+                pr.full_name AS uploader_full_name,
+                pr.username AS uploader_username,
+                pr.avatar_url AS uploader_avatar_url,
+                d.code AS uploader_department_code,
+                COALESCE(p.content, cm.content, '') AS preview_content
+         FROM club_files f
+         LEFT JOIN posts p ON p.post_id = f.post_id
+         LEFT JOIN chat_messages cm ON cm.message_id = f.chat_message_id
+         INNER JOIN profiles pr ON pr.user_id = f.uploaded_by
+         LEFT JOIN departments d ON d.department_id = pr.department_id
+         ${whereSql}
+         ORDER BY f.created_at DESC
+         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        [...params, limit, offset]
+      );
+
+      const files = listRes.rows.map((f) => {
+        const downloadUrl = `${env.publicBaseUrl}${env.apiPrefix}/clubs/${f.club_id}/files/${f.file_id}/download`;
+        const isPrivate = f.visibility === 'CLUB_PRIVATE' || f.source === 'CHAT';
+        return {
+          fileId: f.file_id,
+          clubId: f.club_id,
+          postId: f.post_id,
+          chatMessageId: f.chat_message_id,
+          uploadId: f.upload_id,
+          source: f.source,
+          visibility: f.visibility,
+          fileName: f.file_name,
+          fileUrl: isPrivate ? downloadUrl : f.file_url,
+          downloadUrl,
+          mimeType: f.mime_type,
+          attachmentType: f.attachment_type,
+          sizeBytes: Number(f.size_bytes ?? 0),
+          uploadedAt: new Date(f.created_at).toISOString(),
+          uploader: {
+            userId: f.uploaded_by,
+            fullName: f.uploader_full_name,
+            username: f.uploader_username,
+            avatarUrl: f.uploader_avatar_url,
+            departmentCode: f.uploader_department_code,
+          },
+          postPreview: (f.preview_content || '').slice(0, 140),
+        };
+      });
+
+      return sendPaginated(res, files, page, limit, totalCount);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/v1/clubs/:clubId/files/:fileId/download (Enforces club membership on private chat files)
+router.get(
+  '/:clubId/files/:fileId/download',
+  authenticate,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const clubIdParsed = z.string().uuid().safeParse(req.params.clubId);
+      const fileIdParsed = z.string().uuid().safeParse(req.params.fileId);
+      if (!clubIdParsed.success || !fileIdParsed.success) {
+        throw new NotFoundError('Club file not found.');
+      }
+
+      const clubId = clubIdParsed.data;
+      const fileId = fileIdParsed.data;
+
+      const fileRes = await db.runAsSystem(() =>
+        db.query<{
+          file_id: string;
+          club_id: string;
+          post_id: string | null;
+          chat_message_id: string | null;
+          upload_id: string | null;
+          source: 'POST' | 'CHAT';
+          visibility: 'PUBLIC' | 'CLUB_PRIVATE';
+          file_name: string;
+          file_url: string;
+          mime_type: string;
+          post_is_deleted: boolean | null;
+          post_moderation_status: string | null;
+          stored_name: string | null;
+          category: string | null;
+          storage_path: string | null;
+        }>(
+          `SELECT f.file_id, f.club_id, f.post_id, f.chat_message_id, f.upload_id,
+                  f.source, f.visibility, f.file_name, f.file_url, f.mime_type,
+                  p.is_deleted AS post_is_deleted,
+                  p.moderation_status AS post_moderation_status,
+                  ut.stored_name,
+                  ut.category,
+                  ut.storage_path
+           FROM club_files f
+           LEFT JOIN posts p ON p.post_id = f.post_id
+           LEFT JOIN upload_tickets ut ON ut.upload_id = f.upload_id
+           WHERE f.file_id = $1 AND f.club_id = $2`,
+          [fileId, clubId]
+        )
+      );
+
+      if (fileRes.rowCount === 0) {
+        throw new NotFoundError('Club file not found.');
+      }
+
+      const row = fileRes.rows[0];
+      const isPrivate =
+        row.visibility === 'CLUB_PRIVATE' || row.source === 'CHAT';
+
+      if (isPrivate) {
+        const allowed = await isActiveClubMemberOrAdmin(
+          clubId,
+          req.user!.userId,
+          req.user!.role
+        );
+        if (!allowed) {
+          throw new ForbiddenError(
+            'Only active club members and administrators can download private club chat files.',
+            'CLUB_FILE_FORBIDDEN'
+          );
+        }
+      } else if (
+        !row.post_id ||
+        row.post_is_deleted ||
+        row.post_moderation_status !== 'APPROVED'
+      ) {
+        throw new NotFoundError('Club file not found.');
+      }
+
+      const download =
+        String(req.query.download || '').toLowerCase() === '1' ||
+        String(req.query.download || '').toLowerCase() === 'true';
+
+      await serveStoredFile(res, {
+        fileName: row.file_name,
+        mimeType: row.mime_type,
+        storagePath: row.storage_path,
+        storedName: row.stored_name,
+        category: row.category,
+        clubId: row.club_id,
+        visibility: row.visibility,
+        fileUrl: row.file_url,
+        download,
+      });
     } catch (err) {
       next(err);
     }
@@ -727,12 +1038,15 @@ router.get(
         username: string;
         student_id: string | null;
         avatar_url: string | null;
+        department_code: string | null;
       }>(
         `SELECT jr.request_id, jr.club_id, jr.user_id, jr.status,
                 jr.reviewed_by, jr.review_note, jr.submitted_at, jr.reviewed_at,
-                p.full_name, p.username, p.student_id, p.avatar_url
+                p.full_name, p.username, p.student_id, p.avatar_url,
+                d.code AS department_code
          FROM club_join_requests jr
          INNER JOIN profiles p ON p.user_id = jr.user_id
+         LEFT JOIN departments d ON d.department_id = p.department_id
          WHERE jr.club_id = $1 ${statusFilter}
          ORDER BY jr.submitted_at DESC`,
         params
@@ -755,6 +1069,7 @@ router.get(
           username: r.username,
           studentId: r.student_id,
           avatarUrl: r.avatar_url,
+          departmentCode: r.department_code,
         },
       }));
 

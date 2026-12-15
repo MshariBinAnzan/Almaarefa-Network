@@ -10,9 +10,9 @@ export interface CreateNotificationInput {
     | 'THREAD_REPLY'
     | 'CLUB_EVENT'
     | 'CAMPUS_ANNOUNCEMENT'
-    | 'VERIFICATION_UPDATE'
     | 'CLUB_REQUEST_UPDATE'
-    | 'MODERATION_NOTICE';
+    | 'MODERATION_NOTICE'
+    | 'NEW_FOLLOWER';
   title: string;
   message: string;
   referenceType?: string | null;

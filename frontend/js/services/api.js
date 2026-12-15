@@ -102,8 +102,39 @@
     return (
       path.startsWith('/auth/login') ||
       path.startsWith('/auth/register') ||
+      path.startsWith('/auth/verify-otp') ||
+      path.startsWith('/auth/resend-otp') ||
+      path.startsWith('/auth/forgot-password') ||
+      path.startsWith('/auth/reset-password') ||
       path.startsWith('/auth/refresh-token')
     );
+  }
+
+  function resolveUploadMimeType(file) {
+    if (file.type && file.type !== 'application/octet-stream') {
+      return file.type.toLowerCase();
+    }
+    const name = (file.name || '').toLowerCase();
+    if (name.endsWith('.pdf')) return 'application/pdf';
+    if (name.endsWith('.docx')) {
+      return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    }
+    if (name.endsWith('.doc')) return 'application/msword';
+    if (name.endsWith('.pptx')) {
+      return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+    }
+    if (name.endsWith('.ppt')) return 'application/vnd.ms-powerpoint';
+    if (name.endsWith('.xlsx')) {
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    }
+    if (name.endsWith('.xls')) return 'application/vnd.ms-excel';
+    if (name.endsWith('.png')) return 'image/png';
+    if (name.endsWith('.jpg') || name.endsWith('.jpeg')) return 'image/jpeg';
+    if (name.endsWith('.webp')) return 'image/webp';
+    if (name.endsWith('.gif')) return 'image/gif';
+    if (name.endsWith('.txt')) return 'text/plain';
+    if (name.endsWith('.zip')) return 'application/zip';
+    return 'application/octet-stream';
   }
 
   async function request(path, options = {}, _retried = false) {
@@ -165,8 +196,12 @@
       clearSession();
       if (!options.noRedirectOnAuthFail) {
         const currentPage = window.location.pathname.split('/').pop() || '';
-        if (currentPage !== 'login.html' && currentPage !== 'register.html') {
-          window.location.href = 'login.html?session=expired';
+        if (
+          currentPage !== 'login.html' &&
+          currentPage !== 'register.html' &&
+          currentPage !== 'reset-password.html'
+        ) {
+          window.location.href = '/login.html?session=expired';
         }
       }
     }
@@ -184,24 +219,81 @@
     return payload;
   }
 
-  async function uploadFile(file, category = 'attachment') {
+  async function fetchAuthorizedBlob(url, _retried = false) {
+    const targetUrl =
+      url.startsWith('http://') || url.startsWith('https://')
+        ? url
+        : url.startsWith('/api/')
+        ? url
+        : `${getBaseUrl()}${url.startsWith('/') ? url : `/${url}`}`;
+
+    const headers = {};
+    const token = getAccessToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
+
+    let response;
+    try {
+      response = await fetch(targetUrl, {
+        method: 'GET',
+        headers,
+      });
+    } catch {
+      throw new ApiError('Unable to download file due to a network error.', 0, 'NETWORK_ERROR');
+    }
+
+    if (response.status === 401 && !_retried) {
+      const newToken = await refreshAccessToken();
+      if (newToken) {
+        return fetchAuthorizedBlob(url, true);
+      }
+    }
+
+    if (!response.ok) {
+      const contentType = response.headers.get('content-type') || '';
+      const payload = contentType.includes('application/json')
+        ? await response.json().catch(() => null)
+        : null;
+      const errObj = payload?.error || {};
+      throw new ApiError(
+        errObj.message || `Download failed (${response.status})`,
+        response.status,
+        errObj.code || 'HTTP_ERROR',
+        Array.isArray(errObj.details) ? errObj.details : []
+      );
+    }
+
+    const blob = await response.blob();
+    const blobUrl = URL.createObjectURL(blob);
+    return {
+      blob,
+      blobUrl,
+      contentType: response.headers.get('content-type') || blob.type || '',
+    };
+  }
+
+  async function uploadFile(file, category = 'attachment', extraBody = {}) {
+    const resolvedMime = resolveUploadMimeType(file);
     const ticketRes = await request('/uploads/presigned-url', {
       method: 'POST',
       body: {
+        ...extraBody,
         fileName: file.name,
-        fileType: file.type || 'application/octet-stream',
+        fileType: resolvedMime,
         category,
         sizeBytes: file.size,
       },
     });
 
     const ticket = ticketRes.data;
+    const uploadContentType = ticket?.headers?.['Content-Type'] || resolvedMime;
     let putResponse;
     try {
       putResponse = await fetch(ticket.uploadUrl, {
         method: ticket.method || 'PUT',
         headers: {
-          'Content-Type': file.type || 'application/octet-stream',
+          'Content-Type': uploadContentType,
         },
         body: file,
       });
@@ -222,10 +314,10 @@
 
     return {
       uploadId: ticket.uploadId,
-      publicUrl: ticket.publicUrl || ticket.fileUrl,
+      publicUrl: putPayload?.data?.publicUrl || ticket.publicUrl || ticket.fileUrl,
       fileName: file.name,
-      fileType: file.type,
-      sizeBytes: file.size,
+      fileType: putPayload?.data?.fileType || uploadContentType,
+      sizeBytes: putPayload?.data?.sizeBytes || file.size,
     };
   }
 
@@ -244,5 +336,6 @@
     patch: (path, body, opts) => request(path, { ...opts, method: 'PATCH', body }),
     delete: (path, opts) => request(path, { ...opts, method: 'DELETE' }),
     uploadFile,
+    fetchAuthorizedBlob,
   };
 })();

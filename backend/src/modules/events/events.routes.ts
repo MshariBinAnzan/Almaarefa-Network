@@ -74,8 +74,8 @@ function formatEventRow(row: {
   location: string;
   start_time: Date | string;
   end_time: Date | string;
-  rsvp_count: string | number;
-  has_rsvp: boolean;
+  going_count: string | number;
+  is_going: boolean;
   created_at?: Date | string;
 }) {
   return {
@@ -98,8 +98,8 @@ function formatEventRow(row: {
     location: row.location,
     startTime: new Date(row.start_time).toISOString(),
     endTime: new Date(row.end_time).toISOString(),
-    rsvpCount: Number(row.rsvp_count ?? 0),
-    hasRsvp: Boolean(row.has_rsvp),
+    goingCount: Number(row.going_count ?? 0),
+    isGoing: Boolean(row.is_going),
     ...(row.created_at
       ? { createdAt: new Date(row.created_at).toISOString() }
       : {}),
@@ -174,18 +174,18 @@ router.get(
         start_time: Date | string;
         end_time: Date | string;
         created_at: Date | string;
-        rsvp_count: string;
-        has_rsvp: boolean;
+        going_count: string;
+        is_going: boolean;
       }>(
         `SELECT e.event_id, e.club_id, e.class_group_id, e.created_by,
                 c.name AS club_name, c.logo_url AS club_logo_url,
                 cg.title AS class_group_title,
                 e.title, e.description, e.location, e.start_time, e.end_time, e.created_at,
-                (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS rsvp_count,
+                (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS going_count,
                 EXISTS (
                   SELECT 1 FROM event_rsvps r2
                   WHERE r2.event_id = e.event_id AND r2.user_id = $${userIdParamIdx}
-                ) AS has_rsvp
+                ) AS is_going
          FROM campus_events e
          LEFT JOIN clubs c ON c.club_id = e.club_id
          LEFT JOIN class_group cg ON cg.group_id = e.class_group_id
@@ -225,18 +225,18 @@ router.get(
         start_time: Date | string;
         end_time: Date | string;
         created_at: Date | string;
-        rsvp_count: string;
-        has_rsvp: boolean;
+        going_count: string;
+        is_going: boolean;
       }>(
         `SELECT e.event_id, e.club_id, e.class_group_id, e.created_by,
                 c.name AS club_name, c.logo_url AS club_logo_url,
                 cg.title AS class_group_title,
                 e.title, e.description, e.location, e.start_time, e.end_time, e.created_at,
-                (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS rsvp_count,
+                (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS going_count,
                 EXISTS (
                   SELECT 1 FROM event_rsvps r2
                   WHERE r2.event_id = e.event_id AND r2.user_id = $2
-                ) AS has_rsvp
+                ) AS is_going
          FROM campus_events e
          LEFT JOIN clubs c ON c.club_id = e.club_id
          LEFT JOIN class_group cg ON cg.group_id = e.class_group_id
@@ -396,8 +396,8 @@ router.post(
           club_name: club?.name ?? null,
           club_logo_url: club?.logo_url ?? null,
           class_group_title: classGroup?.title ?? null,
-          rsvp_count: 0,
-          has_rsvp: false,
+          going_count: 0,
+          is_going: false,
         })
       );
     } catch (err) {
@@ -488,18 +488,18 @@ router.patch(
         start_time: Date | string;
         end_time: Date | string;
         created_at: Date | string;
-        rsvp_count: string;
-        has_rsvp: boolean;
+        going_count: string;
+        is_going: boolean;
       }>(
         `SELECT e.event_id, e.club_id, e.class_group_id, e.created_by,
                 c.name AS club_name, c.logo_url AS club_logo_url,
                 cg.title AS class_group_title,
                 e.title, e.description, e.location, e.start_time, e.end_time, e.created_at,
-                (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS rsvp_count,
+                (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS going_count,
                 EXISTS (
                   SELECT 1 FROM event_rsvps r2
                   WHERE r2.event_id = e.event_id AND r2.user_id = $2
-                ) AS has_rsvp
+                ) AS is_going
          FROM campus_events e
          LEFT JOIN clubs c ON c.club_id = e.club_id
          LEFT JOIN class_group cg ON cg.group_id = e.class_group_id
@@ -557,9 +557,9 @@ router.delete(
   }
 );
 
-// POST /api/v1/events/:eventId/rsvp
+// POST /api/v1/events/:eventId/going
 router.post(
-  '/:eventId/rsvp',
+  '/:eventId/going',
   authenticate,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -590,11 +590,11 @@ router.post(
         res,
         {
           eventId,
-          hasRsvp: true,
-          rsvpCount: Number(countRes.rows[0]?.count ?? 0),
+          isGoing: true,
+          goingCount: Number(countRes.rows[0]?.count ?? 0),
         },
         200,
-        'RSVP confirmed.'
+        'Marked as Going.'
       );
     } catch (err) {
       next(err);
@@ -602,9 +602,9 @@ router.post(
   }
 );
 
-// DELETE /api/v1/events/:eventId/rsvp
+// DELETE /api/v1/events/:eventId/going
 router.delete(
-  '/:eventId/rsvp',
+  '/:eventId/going',
   authenticate,
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -633,11 +633,11 @@ router.delete(
         res,
         {
           eventId,
-          hasRsvp: false,
-          rsvpCount: Number(countRes.rows[0]?.count ?? 0),
+          isGoing: false,
+          goingCount: Number(countRes.rows[0]?.count ?? 0),
         },
         200,
-        'RSVP cancelled.'
+        'Removed from Going.'
       );
     } catch (err) {
       next(err);

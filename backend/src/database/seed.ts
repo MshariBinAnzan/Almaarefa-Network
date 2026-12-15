@@ -243,9 +243,9 @@ export async function seedDatabase(): Promise<void> {
       `INSERT INTO profiles (user_id, department_id, student_id, full_name, username, avatar_url, bio, academic_year)
        VALUES
          ($1, $5, 'ADMIN-001', 'Campus System Administrator', 'admin_mcst', NULL, 'Almaarefa Network Platform Governance & Support', 4),
-         ($2, $5, '202010111', 'Faisal Al-Otaibi', 'faisal_ai', 'https://storage.almaarefa.edu/avatars/faisal.png', 'President of AI & Robotics Club at Almaarefa University.', 4),
-         ($3, $5, '202110555', 'Sarah Al-Ghamdi', 'sarah_g', 'https://storage.almaarefa.edu/avatars/sarah.jpg', 'Senior Computer Science student passionate about databases and backend systems.', 4),
-         ($4, $5, '202210888', 'Mohammed Al-Qahtani', 'mohammed_cs', 'https://storage.almaarefa.edu/avatars/mohammed.png', 'Computer Science student at Almaarefa University.', 3)
+         ($2, $5, '202010111', 'Faisal Al-Otaibi', 'faisal_ai', NULL, 'President of AI & Robotics Club at Almaarefa University.', 4),
+         ($3, $5, '202110555', 'Sarah Al-Ghamdi', 'sarah_g', NULL, 'Senior Computer Science student passionate about databases and backend systems.', 4),
+         ($4, $5, '202210888', 'Mohammed Al-Qahtani', 'mohammed_cs', NULL, 'Computer Science student at Almaarefa University.', 3)
        ON CONFLICT (user_id) DO NOTHING`,
       [
         userIds.admin,
@@ -352,6 +352,12 @@ export async function seedDatabase(): Promise<void> {
 
     if (postInserted.rowCount > 0) {
       await tx.query(
+        `INSERT INTO course_group_files (group_id, post_id, uploaded_by, file_name, file_url, mime_type, attachment_type, size_bytes)
+         VALUES ($1, $2, $3, 'CS312_Syllabus.pdf', 'https://storage.almaarefa.edu/files/syllabus.pdf', 'application/pdf', 'DOCUMENT', 204850)`,
+        [SEED_IDS.classGroupCs312, SEED_IDS.postAcademicCs312, userIds.sarah]
+      );
+
+      await tx.query(
         `INSERT INTO post_comments (post_id, author_id, content)
          VALUES ($1, $2, 'Yes! I uploaded the Midterm 2025 solutions to the group files.')`,
         [SEED_IDS.postAcademicCs312, userIds.student]
@@ -368,8 +374,8 @@ export async function seedDatabase(): Promise<void> {
     await tx.query(
       `INSERT INTO posts (post_id, author_id, club_id, class_group_id, post_type, visibility, content, attachments, moderation_status)
        VALUES
-         ($1, $2, NULL, NULL, 'GENERAL', 'PUBLIC', 'Welcome to the semester on Almaarefa Network! Verify your Student ID under My Profile to publish in course communities and campus feeds.', '[]'::jsonb, 'APPROVED'),
-         ($3, $4, $5, NULL, 'CLUB_EVENT', 'CLUB', 'Registration is now open for the AI & Robotics Club Deep Learning Workshop in Auditorium Hall B. RSVP on the Events Calendar!', '[]'::jsonb, 'APPROVED')
+         ($1, $2, NULL, NULL, 'GENERAL', 'PUBLIC', 'Welcome to the semester on Almaarefa Network! Verified @student.um.edu.sa students can collaborate in course groups, share study files, and explore campus events.', '[]'::jsonb, 'APPROVED'),
+         ($3, $4, $5, NULL, 'CLUB_EVENT', 'CLUB', 'Registration is now open for the AI & Robotics Club Deep Learning Workshop in Auditorium Hall B. Mark yourself as Going on the Events Calendar!', '[]'::jsonb, 'APPROVED')
        ON CONFLICT (post_id) DO NOTHING`,
       [
         SEED_IDS.postCampusWelcome,
@@ -378,6 +384,17 @@ export async function seedDatabase(): Promise<void> {
         userIds.leader,
         SEED_IDS.clubAi,
       ]
+    );
+
+    // 8. Seed initial social follower links
+    await tx.query(
+      `INSERT INTO user_followers (follower_id, following_id)
+       VALUES
+         ($1, $2),
+         ($1, $3),
+         ($2, $1)
+       ON CONFLICT (follower_id, following_id) DO NOTHING`,
+      [userIds.student, userIds.sarah, userIds.leader]
     );
   });
 }

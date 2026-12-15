@@ -14,7 +14,6 @@ import { sendSuccess } from './utils/response.js';
 
 import authRouter from './modules/auth/auth.routes.js';
 import profilesRouter from './modules/profiles/profiles.routes.js';
-import verificationRouter from './modules/verification/verification.routes.js';
 import {
   departmentsRouter,
   coursesRouter,
@@ -79,6 +78,7 @@ export function createApp(): Application {
           styleSrc: ["'self'", "'unsafe-inline'", 'https://cdn.tailwindcss.com'],
           imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
           fontSrc: ["'self'", 'data:', 'https:'],
+          frameSrc: ["'self'", 'blob:', 'https:'],
           connectSrc: Array.from(connectSources),
           objectSrc: ["'none'"],
           baseUri: ["'self'"],
@@ -138,6 +138,10 @@ export function createApp(): Application {
     });
     app.use(`${env.apiPrefix}/auth/login`, authLimiter);
     app.use(`${env.apiPrefix}/auth/register`, authLimiter);
+    app.use(`${env.apiPrefix}/auth/verify-otp`, authLimiter);
+    app.use(`${env.apiPrefix}/auth/resend-otp`, authLimiter);
+    app.use(`${env.apiPrefix}/auth/forgot-password`, authLimiter);
+    app.use(`${env.apiPrefix}/auth/reset-password`, authLimiter);
     app.use(`${env.apiPrefix}/auth/refresh-token`, authLimiter);
   }
 
@@ -155,11 +159,25 @@ export function createApp(): Application {
     return urlencodedParser(req, res, next);
   });
 
-  // Static uploads directory (block unauthenticated static access to verification IDs)
+  // Block direct static access to private club chat upload folders
   fs.mkdirSync(env.uploadStorageDir, { recursive: true });
-  app.use('/uploads/verification', (_req, _res, next) =>
-    next(new ForbiddenError('Verification documents require authentication.'))
-  );
+  app.use('/uploads', (req, _res, next) => {
+    const cleanPath = (req.path || '').toLowerCase();
+    if (
+      cleanPath === '/_private' ||
+      cleanPath.startsWith('/_private/') ||
+      cleanPath === '/club_chat' ||
+      cleanPath.startsWith('/club_chat/')
+    ) {
+      return next(
+        new ForbiddenError(
+          'Private club chat files require authenticated club membership.',
+          'CLUB_FILE_FORBIDDEN'
+        )
+      );
+    }
+    return next();
+  });
   app.use('/uploads', express.static(env.uploadStorageDir));
 
   // API info & Healthcheck endpoints
@@ -194,7 +212,6 @@ export function createApp(): Application {
   const api = express.Router();
   api.use('/auth', authRouter);
   api.use('/profiles', profilesRouter);
-  api.use('/verification', verificationRouter);
   api.use('/departments', departmentsRouter);
   api.use('/courses', coursesRouter);
   api.use('/class-groups', classGroupsRouter);
@@ -218,6 +235,12 @@ export function createApp(): Application {
       express.static(frontendDir, {
         index: 'index.html',
       })
+    );
+    app.get(
+      ['/profile', '/profile/:userId', '/clubs', '/clubs/:clubId'],
+      (_req, res) => {
+        res.sendFile(path.join(frontendDir, 'index.html'));
+      }
     );
   } else {
     app.get('/', infoHandler);

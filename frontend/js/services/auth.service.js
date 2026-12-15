@@ -83,27 +83,87 @@
         { skipAuth: true }
       );
 
-      try {
-        const user = await this.login({
-          universityEmail: payload.universityEmail,
-          password: payload.password,
-        });
-        return { user, requiresEmailConfirmation: false };
-      } catch (err) {
-        if (err?.code === 'EMAIL_NOT_CONFIRMED') {
-          return {
-            user: regRes?.data || null,
-            requiresEmailConfirmation: true,
-          };
-        }
-        throw err;
+      const regData = regRes?.data || null;
+      if (regData?.requiresOtpVerification !== false) {
+        return {
+          user: regData,
+          requiresOtpVerification: true,
+          devOtpCode: regData?.devOtpCode || null,
+        };
       }
+
+      const user = await this.login({
+        universityEmail: payload.universityEmail,
+        password: payload.password,
+      });
+      return { user, requiresOtpVerification: false };
+    },
+
+    async verifyOtp({ universityEmail, token, type }) {
+      const res = await window.ApiClient.post(
+        '/auth/verify-otp',
+        {
+          universityEmail: universityEmail.trim().toLowerCase(),
+          token: token.trim(),
+          ...(type ? { type } : {}),
+        },
+        { skipAuth: true }
+      );
+
+      const data = res?.data;
+      if (!data?.accessToken || !data?.user) {
+        throw new window.ApiClient.ApiError(
+          'Unexpected response while verifying OTP.',
+          500,
+          'INVALID_RESPONSE'
+        );
+      }
+
+      window.ApiClient.setTokens({
+        accessToken: data.accessToken,
+        refreshToken: data.refreshToken,
+      });
+      saveUser(data.user);
+      return data.user;
+    },
+
+    async resendOtp({ universityEmail }) {
+      const res = await window.ApiClient.post(
+        '/auth/resend-otp',
+        { universityEmail: universityEmail.trim().toLowerCase() },
+        { skipAuth: true }
+      );
+      return res?.data || { sent: true };
+    },
+
+    async forgotPassword({ universityEmail }) {
+      const res = await window.ApiClient.post(
+        '/auth/forgot-password',
+        { universityEmail: universityEmail.trim().toLowerCase() },
+        { skipAuth: true }
+      );
+      return res?.data || { sent: true };
+    },
+
+    async resetPassword({ newPassword, accessToken, refreshToken, tokenHash, token }) {
+      const res = await window.ApiClient.post(
+        '/auth/reset-password',
+        {
+          newPassword,
+          ...(accessToken ? { accessToken } : {}),
+          ...(refreshToken ? { refreshToken } : {}),
+          ...(tokenHash ? { tokenHash } : {}),
+          ...(token ? { token } : {}),
+        },
+        { skipAuth: true }
+      );
+      return res?.data || { passwordUpdated: true };
     },
 
     async requireAuth() {
       if (!hasToken()) {
         window.ApiClient.clearSession();
-        window.location.replace('login.html');
+        window.location.replace('/login.html');
         return null;
       }
 
@@ -111,14 +171,14 @@
         const user = await this.fetchCurrentUser();
         if (!user) {
           window.ApiClient.clearSession();
-          window.location.replace('login.html?session=expired');
+          window.location.replace('/login.html?session=expired');
           return null;
         }
         return user;
       } catch (err) {
         if (err?.status === 401 || err?.status === 403) {
           window.ApiClient.clearSession();
-          window.location.replace('login.html?session=expired');
+          window.location.replace('/login.html?session=expired');
           return null;
         }
         throw err;
@@ -130,7 +190,7 @@
       try {
         const user = await this.fetchCurrentUser();
         if (user) {
-          window.location.replace('index.html');
+          window.location.replace('/index.html');
           return true;
         }
       } catch {
@@ -153,7 +213,7 @@
         // Always clear client session even if server logout fails
       } finally {
         window.ApiClient.clearSession();
-        window.location.href = 'login.html';
+        window.location.href = '/login.html';
       }
     },
   };

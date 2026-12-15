@@ -338,6 +338,7 @@ classGroupsRouter.get(
         created_at: Date | string;
         updated_at: Date | string;
         members_count: string;
+        files_count: string;
         is_member: boolean;
       }>(
         `SELECT cg.group_id, cg.course_id,
@@ -345,6 +346,10 @@ classGroupsRouter.get(
                 cg.title, cg.semester, cg.academic_year, cg.description, cg.status,
                 cg.created_at, cg.updated_at,
                 (SELECT COUNT(*)::text FROM class_group_members m WHERE m.group_id = cg.group_id) AS members_count,
+                (SELECT COUNT(*)::text
+                 FROM course_group_files f
+                 INNER JOIN posts p ON p.post_id = f.post_id
+                 WHERE f.group_id = cg.group_id AND p.is_deleted = FALSE AND p.moderation_status = 'APPROVED') AS files_count,
                 EXISTS (
                   SELECT 1 FROM class_group_members m2
                   WHERE m2.group_id = cg.group_id AND m2.user_id = $${userIdParamIdx}
@@ -368,6 +373,7 @@ classGroupsRouter.get(
         description: g.description,
         status: g.status,
         membersCount: Number(g.members_count ?? 0),
+        filesCount: Number(g.files_count ?? 0),
         isMember: Boolean(g.is_member),
         createdAt: new Date(g.created_at).toISOString(),
         updatedAt: new Date(g.updated_at).toISOString(),
@@ -401,6 +407,7 @@ classGroupsRouter.get(
         created_at: Date | string;
         updated_at: Date | string;
         members_count: string;
+        files_count: string;
         is_member: boolean;
       }>(
         `SELECT cg.group_id, cg.course_id,
@@ -408,6 +415,10 @@ classGroupsRouter.get(
                 cg.title, cg.semester, cg.academic_year, cg.description, cg.status,
                 cg.created_at, cg.updated_at,
                 (SELECT COUNT(*)::text FROM class_group_members m WHERE m.group_id = cg.group_id) AS members_count,
+                (SELECT COUNT(*)::text
+                 FROM course_group_files f
+                 INNER JOIN posts p ON p.post_id = f.post_id
+                 WHERE f.group_id = cg.group_id AND p.is_deleted = FALSE AND p.moderation_status = 'APPROVED') AS files_count,
                 EXISTS (
                   SELECT 1 FROM class_group_members m2
                   WHERE m2.group_id = cg.group_id AND m2.user_id = $2
@@ -434,6 +445,7 @@ classGroupsRouter.get(
         description: g.description,
         status: g.status,
         membersCount: Number(g.members_count ?? 0),
+        filesCount: Number(g.files_count ?? 0),
         isMember: Boolean(g.is_member),
         createdAt: new Date(g.created_at).toISOString(),
         updatedAt: new Date(g.updated_at).toISOString(),
@@ -671,14 +683,17 @@ classGroupsRouter.get(
         full_name: string;
         username: string;
         avatar_url: string | null;
+        department_code: string | null;
         is_verified: boolean;
       }>(
         `SELECT m.membership_id, m.group_id, m.user_id, m.member_role, m.joined_at,
                 p.full_name, p.username, p.avatar_url,
+                d.code AS department_code,
                 u.is_verified
          FROM class_group_members m
          INNER JOIN users u ON u.user_id = m.user_id
          INNER JOIN profiles p ON p.user_id = m.user_id
+         LEFT JOIN departments d ON d.department_id = p.department_id
          WHERE m.group_id = $1
          ORDER BY m.joined_at ASC
          LIMIT $2 OFFSET $3`,
@@ -692,12 +707,138 @@ classGroupsRouter.get(
         fullName: m.full_name,
         username: m.username,
         avatarUrl: m.avatar_url,
+        departmentCode: m.department_code,
         isVerified: m.is_verified,
         memberRole: m.member_role,
         joinedAt: new Date(m.joined_at).toISOString(),
       }));
 
       return sendPaginated(res, members, page, limit, totalCount);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/v1/class-groups/:groupId/files
+classGroupsRouter.get(
+  '/:groupId/files',
+  authenticate,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { groupId } = req.params;
+      const { page, limit, offset } = parsePaginationParams(
+        req.query as Record<string, unknown>,
+        30
+      );
+      const search = (req.query.search as string | undefined)?.trim();
+      const type = ((req.query.type as string | undefined) || 'all')
+        .trim()
+        .toLowerCase();
+
+      const groupCheck = await db.query(
+        'SELECT group_id FROM class_group WHERE group_id = $1',
+        [groupId]
+      );
+      if (groupCheck.rowCount === 0) {
+        throw new NotFoundError('Class group not found.');
+      }
+
+      const conditions: string[] = [
+        'f.group_id = $1',
+        'p.is_deleted = FALSE',
+        "p.moderation_status = 'APPROVED'",
+      ];
+      const params: unknown[] = [groupId];
+
+      if (type === 'pdf') {
+        conditions.push(
+          `(f.mime_type = 'application/pdf' OR LOWER(f.file_name) LIKE '%.pdf')`
+        );
+      } else if (type === 'image') {
+        conditions.push(`f.attachment_type = 'IMAGE'`);
+      } else if (type === 'document') {
+        conditions.push(`f.attachment_type = 'DOCUMENT'`);
+      }
+
+      if (search) {
+        params.push(`%${search}%`);
+        conditions.push(
+          `(f.file_name ILIKE $${params.length} OR f.mime_type ILIKE $${params.length} OR pr.full_name ILIKE $${params.length})`
+        );
+      }
+
+      const whereSql = `WHERE ${conditions.join(' AND ')}`;
+
+      const countRes = await db.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count
+         FROM course_group_files f
+         INNER JOIN posts p ON p.post_id = f.post_id
+         INNER JOIN profiles pr ON pr.user_id = f.uploaded_by
+         ${whereSql}`,
+        params
+      );
+      const totalCount = Number(countRes.rows[0]?.count ?? 0);
+
+      const limitIdx = params.length + 1;
+      const offsetIdx = params.length + 2;
+
+      const listRes = await db.query<{
+        file_id: string;
+        group_id: string;
+        post_id: string;
+        file_name: string;
+        file_url: string;
+        mime_type: string;
+        attachment_type: 'IMAGE' | 'DOCUMENT';
+        size_bytes: string | number;
+        created_at: Date | string;
+        uploaded_by: string;
+        uploader_full_name: string;
+        uploader_username: string;
+        uploader_avatar_url: string | null;
+        uploader_department_code: string | null;
+        post_content: string;
+      }>(
+        `SELECT f.file_id, f.group_id, f.post_id, f.file_name, f.file_url,
+                f.mime_type, f.attachment_type, f.size_bytes, f.created_at,
+                f.uploaded_by,
+                pr.full_name AS uploader_full_name,
+                pr.username AS uploader_username,
+                pr.avatar_url AS uploader_avatar_url,
+                d.code AS uploader_department_code,
+                p.content AS post_content
+         FROM course_group_files f
+         INNER JOIN posts p ON p.post_id = f.post_id
+         INNER JOIN profiles pr ON pr.user_id = f.uploaded_by
+         LEFT JOIN departments d ON d.department_id = pr.department_id
+         ${whereSql}
+         ORDER BY f.created_at DESC
+         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        [...params, limit, offset]
+      );
+
+      const files = listRes.rows.map((f) => ({
+        fileId: f.file_id,
+        groupId: f.group_id,
+        postId: f.post_id,
+        fileName: f.file_name,
+        fileUrl: f.file_url,
+        mimeType: f.mime_type,
+        attachmentType: f.attachment_type,
+        sizeBytes: Number(f.size_bytes ?? 0),
+        uploadedAt: new Date(f.created_at).toISOString(),
+        uploader: {
+          userId: f.uploaded_by,
+          fullName: f.uploader_full_name,
+          username: f.uploader_username,
+          avatarUrl: f.uploader_avatar_url,
+          departmentCode: f.uploader_department_code,
+        },
+        postPreview: (f.post_content || '').slice(0, 140),
+      }));
+
+      return sendPaginated(res, files, page, limit, totalCount);
     } catch (err) {
       next(err);
     }

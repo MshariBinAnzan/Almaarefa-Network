@@ -43,11 +43,6 @@ const moderationActionSchema = z.object({
   suspendUser: z.boolean().default(false),
 });
 
-const reviewVerificationSchema = z.object({
-  status: z.enum(['APPROVED', 'REJECTED']),
-  reviewerNote: z.string().trim().max(1000).optional().nullable(),
-});
-
 const reviewClubCreationSchema = z.object({
   status: z.enum(['APPROVED', 'REJECTED']),
   reviewNote: z.string().trim().max(1000).optional().nullable(),
@@ -472,227 +467,6 @@ adminRouter.post(
         200,
         'Moderation action executed successfully.'
       );
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-// GET /api/v1/admin/verifications
-adminRouter.get(
-  '/verifications',
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { page, limit, offset } = parsePaginationParams(
-        req.query as Record<string, unknown>,
-        20
-      );
-      const status = (req.query.status as string | undefined)
-        ?.trim()
-        .toUpperCase();
-
-      const conditions: string[] = [];
-      const params: unknown[] = [];
-
-      if (status) {
-        params.push(status);
-        conditions.push(`vr.status = $${params.length}`);
-      }
-
-      const whereSql =
-        conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
-
-      const countRes = await db.query<{ count: string }>(
-        `SELECT COUNT(*)::text AS count FROM student_verification_requests vr ${whereSql}`,
-        params
-      );
-      const totalCount = Number(countRes.rows[0]?.count ?? 0);
-
-      const limitIdx = params.length + 1;
-      const offsetIdx = params.length + 2;
-
-      const listRes = await db.query<{
-        request_id: string;
-        user_id: string;
-        submitted_student_id: string;
-        proof_document_url: string;
-        status: string;
-        reviewed_by: string | null;
-        reviewer_note: string | null;
-        submitted_at: Date | string;
-        reviewed_at: Date | string | null;
-        university_email: string;
-        full_name: string;
-        username: string;
-      }>(
-        `SELECT vr.request_id, vr.user_id, vr.submitted_student_id, vr.proof_document_url,
-                vr.status, vr.reviewed_by, vr.reviewer_note, vr.submitted_at, vr.reviewed_at,
-                u.university_email, p.full_name, p.username
-         FROM student_verification_requests vr
-         INNER JOIN users u ON u.user_id = vr.user_id
-         INNER JOIN profiles p ON p.user_id = vr.user_id
-         ${whereSql}
-         ORDER BY vr.submitted_at DESC
-         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-        [...params, limit, offset]
-      );
-
-      const items = listRes.rows.map((r) => ({
-        requestId: r.request_id,
-        userId: r.user_id,
-        student: {
-          userId: r.user_id,
-          universityEmail: r.university_email,
-          fullName: r.full_name,
-          username: r.username,
-        },
-        submittedStudentId: r.submitted_student_id,
-        proofDocumentUrl: r.proof_document_url,
-        status: r.status,
-        reviewedBy: r.reviewed_by,
-        reviewerNote: r.reviewer_note,
-        submittedAt: new Date(r.submitted_at).toISOString(),
-        reviewedAt: r.reviewed_at
-          ? new Date(r.reviewed_at).toISOString()
-          : null,
-      }));
-
-      return sendPaginated(res, items, page, limit, totalCount);
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-// PATCH /api/v1/admin/verifications/:requestId
-adminRouter.patch(
-  '/verifications/:requestId',
-  validate({ body: reviewVerificationSchema }),
-  async (req: Request, res: Response, next: NextFunction) => {
-    try {
-      const { requestId } = req.params;
-      const { status, reviewerNote } = req.body;
-      const adminId = req.user!.userId;
-
-      const reqCheck = await db.query<{
-        request_id: string;
-        user_id: string;
-        submitted_student_id: string;
-        status: string;
-      }>(
-        `SELECT request_id, user_id, submitted_student_id, status
-         FROM student_verification_requests
-         WHERE request_id = $1`,
-        [requestId]
-      );
-
-      if (reqCheck.rowCount === 0) {
-        throw new NotFoundError('Verification request not found.');
-      }
-
-      const verReq = reqCheck.rows[0];
-      if (verReq.status !== 'PENDING') {
-        throw new ConflictError('Verification request has already been reviewed.');
-      }
-
-      const updated = await db.withTransaction(async (tx) => {
-        const upd = await tx.query<{
-          request_id: string;
-          user_id: string;
-          submitted_student_id: string;
-          proof_document_url: string;
-          status: string;
-          reviewed_by: string | null;
-          reviewer_note: string | null;
-          submitted_at: Date | string;
-          reviewed_at: Date | string;
-        }>(
-          `UPDATE student_verification_requests
-           SET status = $2,
-               reviewed_by = $3,
-               reviewer_note = $4,
-               reviewed_at = CURRENT_TIMESTAMP
-           WHERE request_id = $1
-           RETURNING request_id, user_id, submitted_student_id, proof_document_url,
-                     status, reviewed_by, reviewer_note, submitted_at, reviewed_at`,
-          [requestId, status, adminId, reviewerNote ?? null]
-        );
-
-        if (status === 'APPROVED') {
-          const dupStudentId = await tx.query(
-            `SELECT user_id FROM profiles WHERE student_id = $1 AND user_id != $2`,
-            [verReq.submitted_student_id, verReq.user_id]
-          );
-          if (dupStudentId.rowCount > 0) {
-            throw new ConflictError(
-              'Submitted student ID is already linked to another student profile.'
-            );
-          }
-
-          await tx.query(
-            `UPDATE profiles
-             SET student_id = $2,
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE user_id = $1`,
-            [verReq.user_id, verReq.submitted_student_id]
-          );
-
-          await tx.query(
-            `UPDATE users
-             SET is_verified = TRUE,
-                 email_verified = TRUE,
-                 updated_at = CURRENT_TIMESTAMP
-             WHERE user_id = $1`,
-            [verReq.user_id]
-          );
-        }
-
-        await tx.query(
-          `INSERT INTO admin_audit_logs (admin_id, action_type, target_type, target_id, action_details)
-           VALUES ($1, $2, 'VERIFICATION_REQUEST', $3, $4)`,
-          [
-            adminId,
-            `VERIFICATION_${status}`,
-            requestId,
-            JSON.stringify({
-              userId: verReq.user_id,
-              reviewerNote: reviewerNote ?? null,
-            }),
-          ]
-        );
-
-        await notificationsService.createNotification(
-          {
-            userId: verReq.user_id,
-            type: 'VERIFICATION_UPDATE',
-            title:
-              status === 'APPROVED'
-                ? 'Student Identity Verified!'
-                : 'Verification Request Update',
-            message:
-              status === 'APPROVED'
-                ? 'Your Almaarefa University student ID has been verified.'
-                : `Your verification request was rejected.${reviewerNote ? ` Reason: ${reviewerNote}` : ''}`,
-            referenceType: 'VERIFICATION',
-            referenceId: requestId,
-          },
-          tx
-        );
-
-        return upd.rows[0];
-      });
-
-      return sendSuccess(res, {
-        requestId: updated.request_id,
-        userId: updated.user_id,
-        submittedStudentId: updated.submitted_student_id,
-        proofDocumentUrl: updated.proof_document_url,
-        status: updated.status,
-        reviewedBy: updated.reviewed_by,
-        reviewerNote: updated.reviewer_note,
-        submittedAt: new Date(updated.submitted_at).toISOString(),
-        reviewedAt: new Date(updated.reviewed_at).toISOString(),
-      });
     } catch (err) {
       next(err);
     }
@@ -1269,7 +1043,6 @@ adminRouter.get(
       const statsRes = await db.query<{
         total_users: string;
         verified_users: string;
-        pending_verifications: string;
         pending_club_requests: string;
         pending_reports: string;
         active_clubs: string;
@@ -1279,7 +1052,6 @@ adminRouter.get(
         SELECT
           (SELECT COUNT(*)::text FROM users) AS total_users,
           (SELECT COUNT(*)::text FROM users WHERE is_verified = TRUE) AS verified_users,
-          (SELECT COUNT(*)::text FROM student_verification_requests WHERE status = 'PENDING') AS pending_verifications,
           (SELECT COUNT(*)::text FROM club_creation_requests WHERE status = 'PENDING') AS pending_club_requests,
           (SELECT COUNT(*)::text FROM post_reports WHERE status = 'PENDING') AS pending_reports,
           (SELECT COUNT(*)::text FROM clubs WHERE status = 'ACTIVE') AS active_clubs,
@@ -1291,7 +1063,6 @@ adminRouter.get(
       return sendSuccess(res, {
         totalUsers: Number(s.total_users ?? 0),
         verifiedUsers: Number(s.verified_users ?? 0),
-        pendingVerifications: Number(s.pending_verifications ?? 0),
         pendingClubRequests: Number(s.pending_club_requests ?? 0),
         pendingReports: Number(s.pending_reports ?? 0),
         activeClubs: Number(s.active_clubs ?? 0),

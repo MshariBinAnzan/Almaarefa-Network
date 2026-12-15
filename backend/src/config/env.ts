@@ -26,6 +26,7 @@ export interface EnvConfig {
   supabaseSecretKey: string;
   supabaseJwtSecret: string;
   supabaseAutoConfirmEmail: boolean;
+  supabaseStorageBucket: string;
   allowedEmailDomains: string[];
   jwtAccessSecret: string;
   jwtRefreshSecret: string;
@@ -116,8 +117,9 @@ export const env: EnvConfig = {
   supabaseJwtSecret: (process.env.SUPABASE_JWT_SECRET || '').trim(),
   supabaseAutoConfirmEmail: parseBoolean(
     process.env.SUPABASE_AUTO_CONFIRM_EMAIL,
-    true
+    false
   ),
+  supabaseStorageBucket: (process.env.SUPABASE_STORAGE_BUCKET || '').trim(),
   allowedEmailDomains: (process.env.ALLOWED_EMAIL_DOMAINS || 'student.um.edu.sa')
     .split(',')
     .map((d) => d.trim().toLowerCase())

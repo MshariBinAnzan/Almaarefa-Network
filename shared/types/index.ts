@@ -5,8 +5,6 @@
 
 export type UserRole = 'STUDENT' | 'CLUB_LEADER' | 'FACULTY' | 'ADMIN';
 
-export type VerificationStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
-
 export type ClassGroupStatus = 'ACTIVE' | 'ARCHIVED';
 
 export type ClubStatus = 'ACTIVE' | 'SUSPENDED';
@@ -34,12 +32,12 @@ export type ModerationActionType =
   | 'KEEP_POST';
 
 export type UploadCategory =
-  | 'verification'
   | 'avatar'
   | 'attachment'
   | 'proposal'
   | 'club_logo'
-  | 'event_banner';
+  | 'event_banner'
+  | 'club_chat';
 
 // ============================================================================
 // CORE DOMAIN ENTITIES
@@ -84,6 +82,7 @@ export interface AuthUser {
     avatarUrl?: string | null;
     departmentId?: string | null;
     departmentName?: string | null;
+    departmentCode?: string | null;
     bio?: string | null;
   };
 }
@@ -114,6 +113,8 @@ export interface RegisterResponseData {
   role: UserRole;
   emailVerified: boolean;
   isVerified: boolean;
+  requiresOtpVerification?: boolean;
+  devOtpCode?: string;
   profile: {
     fullName: string;
     studentId: string;
@@ -129,8 +130,17 @@ export interface Department {
   createdAt?: string;
 }
 
+export interface ProfileClubSummary {
+  id: string;
+  clubId: string;
+  name: string;
+  category?: string;
+  memberRole?: string;
+}
+
 export interface PublicProfile {
   userId: string;
+  universityEmail?: string;
   fullName: string;
   username: string;
   studentId?: string | null;
@@ -138,27 +148,44 @@ export interface PublicProfile {
   bio?: string | null;
   academicYear?: number | null;
   role?: UserRole;
+  departmentId?: string | null;
+  departmentCode?: string | null;
   department?: {
     departmentId: string;
     name: string;
     code: string;
   } | null;
+  clubs?: ProfileClubSummary[];
   isVerified: boolean;
+  stats: {
+    postsCount: number;
+    followersCount: number;
+    followingCount: number;
+  };
+  isFollowing?: boolean;
+  isSelf?: boolean;
   joinedAt: string;
   createdAt?: string;
   updatedAt?: string;
 }
 
-export interface VerificationRequest {
-  requestId: string;
+export interface ProfileSearchResult {
   userId: string;
-  submittedStudentId: string;
-  proofDocumentUrl: string;
-  status: VerificationStatus;
-  reviewedBy?: string | null;
-  reviewerNote?: string | null;
-  submittedAt: string;
-  reviewedAt?: string | null;
+  fullName: string;
+  username: string;
+  universityEmail: string;
+  avatarUrl?: string | null;
+  academicYear?: number | null;
+  role: UserRole;
+  isVerified: boolean;
+  departmentCode?: string | null;
+  department?: {
+    departmentId: string;
+    name: string;
+    code: string;
+  } | null;
+  postsCount: number;
+  followersCount: number;
 }
 
 export interface Course {
@@ -183,6 +210,7 @@ export interface ClassGroup {
   description?: string | null;
   status: ClassGroupStatus;
   membersCount?: number;
+  filesCount?: number;
   isMember?: boolean;
   createdAt?: string;
   updatedAt?: string;
@@ -195,8 +223,23 @@ export interface ClassGroupMember {
   fullName: string;
   username: string;
   avatarUrl?: string | null;
+  departmentCode?: string | null;
   isVerified: boolean;
   memberRole: string;
+  joinedAt: string;
+}
+
+export interface ClubMember {
+  membershipId: string;
+  clubId: string;
+  userId: string;
+  fullName: string;
+  username: string;
+  avatarUrl?: string | null;
+  departmentCode?: string | null;
+  isVerified: boolean;
+  memberRole: string;
+  status: string;
   joinedAt: string;
 }
 
@@ -208,7 +251,9 @@ export interface Club {
   logoUrl?: string | null;
   status: ClubStatus;
   membersCount?: number;
+  filesCount?: number;
   isMember?: boolean;
+  canManage?: boolean;
   isFollowing?: boolean;
   membershipStatus?: 'NONE' | 'PENDING' | 'ACTIVE';
   createdBy?: string;
@@ -245,7 +290,53 @@ export interface PostAttachment {
   type: AttachmentType;
   url: string;
   name: string;
+  mimeType?: string;
   sizeBytes?: number;
+}
+
+export interface CourseGroupFile {
+  fileId: string;
+  groupId: string;
+  postId: string;
+  fileName: string;
+  fileUrl: string;
+  mimeType: string;
+  attachmentType: AttachmentType;
+  sizeBytes: number;
+  uploadedAt: string;
+  uploader: {
+    userId: string;
+    fullName: string;
+    username: string;
+    avatarUrl?: string | null;
+    departmentCode?: string | null;
+  };
+  postPreview?: string;
+}
+
+export interface ClubFile {
+  fileId: string;
+  clubId: string;
+  postId?: string | null;
+  chatMessageId?: string | null;
+  uploadId?: string | null;
+  source: 'POST' | 'CHAT';
+  visibility: 'PUBLIC' | 'CLUB_PRIVATE';
+  fileName: string;
+  fileUrl: string;
+  downloadUrl?: string;
+  mimeType: string;
+  attachmentType: AttachmentType;
+  sizeBytes: number;
+  uploadedAt: string;
+  uploader: {
+    userId: string;
+    fullName: string;
+    username: string;
+    avatarUrl?: string | null;
+    departmentCode?: string | null;
+  };
+  postPreview?: string;
 }
 
 export interface PostAuthor {
@@ -255,6 +346,7 @@ export interface PostAuthor {
   avatarUrl?: string | null;
   isVerified: boolean;
   departmentName?: string;
+  departmentCode?: string | null;
 }
 
 export interface Post {
@@ -289,9 +381,15 @@ export interface ChatMessage {
     fullName: string;
     username: string;
     avatarUrl?: string | null;
+    departmentCode?: string | null;
     role?: UserRole;
   };
   content: string;
+  attachments?: (PostAttachment & {
+    fileId?: string;
+    uploadId?: string;
+    visibility?: 'PUBLIC' | 'CLUB_PRIVATE';
+  })[];
   createdAt: string;
 }
 
@@ -322,8 +420,8 @@ export interface CampusEvent {
   location: string;
   startTime: string;
   endTime: string;
-  rsvpCount: number;
-  hasRsvp: boolean;
+  goingCount: number;
+  isGoing: boolean;
   createdAt?: string;
 }
 

@@ -27,6 +27,12 @@ async function run() {
       await db.init();
       await db.exec(`
         DROP TABLE IF EXISTS
+          auth_otps,
+          club_files,
+          course_group_files,
+          user_followers,
+          chat_messages,
+          post_bookmarks,
           upload_tickets,
           notification_preferences,
           notifications,

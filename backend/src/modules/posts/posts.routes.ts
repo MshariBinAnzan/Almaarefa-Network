@@ -27,10 +27,100 @@ const router = Router();
 
 const attachmentSchema = z.object({
   type: z.enum(['IMAGE', 'DOCUMENT']),
-  url: z.string().url('Attachment URL must be a valid URL').max(500),
+  url: z.string().url('Attachment URL must be a valid URL').max(1000),
   name: z.string().trim().min(1).max(255),
+  mimeType: z.string().trim().max(150).optional(),
   sizeBytes: z.number().int().nonnegative().optional(),
 });
+
+function inferAttachmentMimeType(att: PostAttachment): string {
+  if (att.mimeType && att.mimeType.trim()) {
+    return att.mimeType.trim().toLowerCase();
+  }
+  const lower = (att.name || '').toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.docx')) {
+    return 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  }
+  if (lower.endsWith('.doc')) return 'application/msword';
+  if (lower.endsWith('.pptx')) {
+    return 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+  }
+  if (lower.endsWith('.ppt')) return 'application/vnd.ms-powerpoint';
+  if (lower.endsWith('.xlsx')) {
+    return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  }
+  if (lower.endsWith('.xls')) return 'application/vnd.ms-excel';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.txt')) return 'text/plain';
+  if (lower.endsWith('.zip')) return 'application/zip';
+  return att.type === 'IMAGE' ? 'image/png' : 'application/octet-stream';
+}
+
+async function syncCourseGroupFilesForPost(
+  postId: string,
+  classGroupId: string | null,
+  uploadedBy: string,
+  attachments: PostAttachment[]
+): Promise<void> {
+  await db.query('DELETE FROM course_group_files WHERE post_id = $1', [postId]);
+  if (!classGroupId || !attachments || attachments.length === 0) {
+    return;
+  }
+  for (const att of attachments) {
+    await db.query(
+      `INSERT INTO course_group_files (
+         group_id, post_id, uploaded_by, file_name, file_url, mime_type, attachment_type, size_bytes
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        classGroupId,
+        postId,
+        uploadedBy,
+        att.name,
+        att.url,
+        inferAttachmentMimeType(att),
+        att.type,
+        att.sizeBytes ?? 0,
+      ]
+    );
+  }
+}
+
+async function syncClubFilesForPost(
+  postId: string,
+  clubId: string | null,
+  uploadedBy: string,
+  attachments: PostAttachment[]
+): Promise<void> {
+  await db.query(
+    `DELETE FROM club_files WHERE post_id = $1 AND source = 'POST'`,
+    [postId]
+  );
+  if (!clubId || !attachments || attachments.length === 0) {
+    return;
+  }
+  for (const att of attachments) {
+    await db.query(
+      `INSERT INTO club_files (
+         club_id, post_id, uploaded_by, source, visibility,
+         file_name, file_url, mime_type, attachment_type, size_bytes
+       ) VALUES ($1, $2, $3, 'POST', 'PUBLIC', $4, $5, $6, $7, $8)`,
+      [
+        clubId,
+        postId,
+        uploadedBy,
+        att.name,
+        att.url,
+        inferAttachmentMimeType(att),
+        att.type,
+        att.sizeBytes ?? 0,
+      ]
+    );
+  }
+}
 
 const createPostSchema = z.object({
   postType: z.enum(['GENERAL', 'ACADEMIC', 'CLUB_EVENT']).default('GENERAL'),
@@ -85,6 +175,8 @@ const listPostsQuerySchema = z.object({
   class_group_id: z.string().uuid('class_group_id must be a valid UUID').optional(),
   clubId: z.string().uuid('clubId must be a valid UUID').optional(),
   club_id: z.string().uuid('club_id must be a valid UUID').optional(),
+  authorId: z.string().uuid('authorId must be a valid UUID').optional(),
+  author_id: z.string().uuid('author_id must be a valid UUID').optional(),
   postType: z
     .string()
     .trim()
@@ -102,7 +194,7 @@ const listPostsQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(100).optional(),
 });
 
-interface RawPostRow {
+export interface RawPostRow {
   post_id: string;
   author_id: string;
   author_full_name: string;
@@ -110,6 +202,7 @@ interface RawPostRow {
   author_avatar_url: string | null;
   author_is_verified: boolean;
   author_department_name?: string | null;
+  author_department_code?: string | null;
   club_id: string | null;
   class_group_id: string | null;
   post_type: PostType;
@@ -124,7 +217,7 @@ interface RawPostRow {
   has_bookmarked?: boolean;
 }
 
-function formatPostRow(row: RawPostRow) {
+export function formatPostRow(row: RawPostRow) {
   let parsedAttachments: PostAttachment[] = [];
   if (Array.isArray(row.attachments)) {
     parsedAttachments = row.attachments;
@@ -146,6 +239,7 @@ function formatPostRow(row: RawPostRow) {
       avatarUrl: row.author_avatar_url,
       isVerified: Boolean(row.author_is_verified),
       departmentName: row.author_department_name || 'Almaarefa University',
+      departmentCode: row.author_department_code || null,
     },
     clubId: row.club_id,
     classGroupId: row.class_group_id,
@@ -189,6 +283,9 @@ router.get(
       const directClassGroupId = (req.query.classGroupId ||
         req.query.class_group_id) as string | undefined;
       const directClubId = (req.query.clubId || req.query.club_id) as
+        | string
+        | undefined;
+      const authorId = (req.query.authorId || req.query.author_id) as
         | string
         | undefined;
       const postType = (
@@ -253,6 +350,11 @@ router.get(
         );
       }
 
+      if (authorId) {
+        params.push(authorId);
+        conditions.push(`p.author_id = $${params.length}`);
+      }
+
       if (postType) {
         params.push(postType);
         conditions.push(`p.post_type = $${params.length}`);
@@ -284,6 +386,7 @@ router.get(
                 pr.avatar_url AS author_avatar_url,
                 u.is_verified AS author_is_verified,
                 d.name AS author_department_name,
+                d.code AS author_department_code,
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 (SELECT COUNT(*)::text FROM post_reactions r WHERE r.post_id = p.post_id) AS likes_count,
@@ -356,22 +459,10 @@ router.post(
             userId,
             req.user!.role
           );
-          if (postType === 'CLUB_EVENT' && !isManager) {
-            throw new ForbiddenError(
-              'Only club leaders or administrators can publish club event posts.'
-            );
-          }
           if (!isManager) {
-            const memberCheck = await db.query(
-              `SELECT membership_id FROM club_members
-               WHERE club_id = $1 AND user_id = $2 AND status = 'ACTIVE'`,
-              [clubId, userId]
+            throw new ForbiddenError(
+              'Only the club leader or an administrator can create posts in this club.'
             );
-            if (memberCheck.rowCount === 0) {
-              throw new ForbiddenError(
-                'You must be an active member of this club to post.'
-              );
-            }
           }
         }
       }
@@ -429,6 +520,19 @@ router.post(
 
       const postId = inserted.rows[0].post_id;
 
+      if (classGroupId && attachments && attachments.length > 0) {
+        await syncCourseGroupFilesForPost(
+          postId,
+          classGroupId,
+          userId,
+          attachments
+        );
+      }
+
+      if (clubId && attachments && attachments.length > 0) {
+        await syncClubFilesForPost(postId, clubId, userId, attachments);
+      }
+
       const postRes = await db.query<RawPostRow>(
         `SELECT p.post_id, p.author_id,
                 pr.full_name AS author_full_name,
@@ -436,6 +540,7 @@ router.post(
                 pr.avatar_url AS author_avatar_url,
                 u.is_verified AS author_is_verified,
                 d.name AS author_department_name,
+                d.code AS author_department_code,
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 0 AS likes_count,
@@ -476,6 +581,7 @@ router.get(
                 pr.avatar_url AS author_avatar_url,
                 u.is_verified AS author_is_verified,
                 d.name AS author_department_name,
+                d.code AS author_department_code,
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 (SELECT COUNT(*)::text FROM post_reactions r WHERE r.post_id = p.post_id) AS likes_count,
@@ -520,11 +626,13 @@ router.patch(
       const existing = await db.query<{
         post_id: string;
         author_id: string;
+        club_id: string | null;
+        class_group_id: string | null;
         content: string;
         post_type: PostType;
         attachments: any;
       }>(
-        `SELECT post_id, author_id, content, post_type, attachments
+        `SELECT post_id, author_id, club_id, class_group_id, content, post_type, attachments
          FROM posts
          WHERE post_id = $1 AND is_deleted = FALSE`,
         [postId]
@@ -535,9 +643,22 @@ router.patch(
       }
 
       const curr = existing.rows[0];
-      if (curr.author_id !== userId && req.user!.role !== 'ADMIN') {
-        throw new ForbiddenError('You can only edit your own posts.');
+      const canManageTargetClub = curr.club_id
+        ? await canManageClub(curr.club_id, userId, req.user!.role)
+        : false;
+      if (
+        curr.club_id
+          ? !canManageTargetClub
+          : curr.author_id !== userId && req.user!.role !== 'ADMIN'
+      ) {
+        throw new ForbiddenError(
+          curr.club_id
+            ? 'Only the club leader or an administrator can edit club posts.'
+            : 'You can only edit your own posts.'
+        );
       }
+
+      const nextAttachments = req.body.attachments ?? curr.attachments ?? [];
 
       await db.query(
         `UPDATE posts
@@ -550,9 +671,24 @@ router.patch(
           postId,
           req.body.content ?? curr.content,
           req.body.postType ?? curr.post_type,
-          JSON.stringify(req.body.attachments ?? curr.attachments ?? []),
+          JSON.stringify(nextAttachments),
         ]
       );
+
+      if (req.body.attachments !== undefined) {
+        await syncCourseGroupFilesForPost(
+          postId,
+          curr.class_group_id,
+          curr.author_id,
+          Array.isArray(nextAttachments) ? nextAttachments : []
+        );
+        await syncClubFilesForPost(
+          postId,
+          curr.club_id,
+          userId,
+          Array.isArray(nextAttachments) ? nextAttachments : []
+        );
+      }
 
       const updated = await db.query<RawPostRow>(
         `SELECT p.post_id, p.author_id,
@@ -561,6 +697,7 @@ router.patch(
                 pr.avatar_url AS author_avatar_url,
                 u.is_verified AS author_is_verified,
                 d.name AS author_department_name,
+                d.code AS author_department_code,
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 (SELECT COUNT(*)::text FROM post_reactions r WHERE r.post_id = p.post_id) AS likes_count,
@@ -597,8 +734,12 @@ router.delete(
       const { postId } = req.params;
       const userId = req.user!.userId;
 
-      const existing = await db.query<{ post_id: string; author_id: string }>(
-        'SELECT post_id, author_id FROM posts WHERE post_id = $1 AND is_deleted = FALSE',
+      const existing = await db.query<{
+        post_id: string;
+        author_id: string;
+        club_id: string | null;
+      }>(
+        'SELECT post_id, author_id, club_id FROM posts WHERE post_id = $1 AND is_deleted = FALSE',
         [postId]
       );
 
@@ -606,8 +747,41 @@ router.delete(
         throw new NotFoundError('Post not found.');
       }
 
+      const targetClubId = existing.rows[0].club_id;
       const isAuthor = existing.rows[0].author_id === userId;
       const isAdmin = req.user!.role === 'ADMIN';
+      const isClubManager = targetClubId
+        ? await canManageClub(targetClubId, userId, req.user!.role)
+        : false;
+
+      if (targetClubId) {
+        if (!isClubManager) {
+          throw new ForbiddenError(
+            'Only the club leader or an administrator can delete club posts.'
+          );
+        }
+        await db.query(
+          `UPDATE posts
+           SET is_deleted = TRUE,
+               deleted_at = CURRENT_TIMESTAMP,
+               deleted_by = $2,
+               deletion_reason = 'Deleted by club administrator',
+               updated_at = CURRENT_TIMESTAMP
+           WHERE post_id = $1`,
+          [postId, userId]
+        );
+
+        await db.runAsSystem(() =>
+          db.query('DELETE FROM post_bookmarks WHERE post_id = $1', [postId])
+        );
+
+        return sendSuccess(
+          res,
+          { postId, deleted: true },
+          200,
+          'Post deleted successfully.'
+        );
+      }
 
       if (!isAuthor && !isAdmin) {
         throw new ForbiddenError('You can only delete your own posts.');
@@ -773,14 +947,17 @@ router.get(
         full_name: string;
         username: string;
         avatar_url: string | null;
+        department_code: string | null;
         is_verified: boolean;
       }>(
         `SELECT c.comment_id, c.post_id, c.author_id, c.content, c.created_at, c.updated_at,
                 pr.full_name, pr.username, pr.avatar_url,
+                d.code AS department_code,
                 u.is_verified
          FROM post_comments c
          INNER JOIN users u ON u.user_id = c.author_id
          INNER JOIN profiles pr ON pr.user_id = c.author_id
+         LEFT JOIN departments d ON d.department_id = pr.department_id
          WHERE c.post_id = $1 AND c.is_deleted = FALSE
          ORDER BY c.created_at ASC`,
         [postId]
@@ -794,6 +971,7 @@ router.get(
           fullName: c.full_name,
           username: c.username,
           avatarUrl: c.avatar_url,
+          departmentCode: c.department_code,
           isVerified: Boolean(c.is_verified),
         },
         content: c.content,
@@ -852,11 +1030,13 @@ router.post(
         full_name: string;
         username: string;
         avatar_url: string | null;
+        department_code: string | null;
         is_verified: boolean;
       }>(
-        `SELECT p.full_name, p.username, p.avatar_url, u.is_verified
+        `SELECT p.full_name, p.username, p.avatar_url, d.code AS department_code, u.is_verified
          FROM profiles p
          INNER JOIN users u ON u.user_id = p.user_id
+         LEFT JOIN departments d ON d.department_id = p.department_id
          WHERE p.user_id = $1`,
         [userId]
       );
@@ -882,6 +1062,7 @@ router.post(
           fullName: author.full_name,
           username: author.username,
           avatarUrl: author.avatar_url,
+          departmentCode: author.department_code,
           isVerified: Boolean(author.is_verified),
         },
         content: c.content,

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Sign In — Almaarefa Network</title>
   <script src="https://cdn.tailwindcss.com"></script>
-  <script src="js/tailwind-config.js"></script>
-  <link rel="stylesheet" href="css/styles.css" />
+  <script src="/js/tailwind-config.js"></script>
+  <link rel="stylesheet" href="/css/styles.css" />
   <script src="https://unpkg.com/lucide@latest"></script>
 </head>
 <body class="min-h-dvh grid grid-cols-1 lg:grid-cols-12 bg-surface-0 font-sans antialiased">
@@ -15,8 +15,8 @@
   <div class="hidden lg:flex lg:col-span-5 bg-hero-gradient text-inverse p-12 flex-col justify-between">
     <div>
       <div class="mb-10 space-y-3">
-        <a href="index.html" class="inline-flex items-center rounded-xl px-2 py-1 bg-inverse/95">
-          <img data-logo-img src="public/almaarefa-logo.png" alt="Almaarefa University" class="h-10 w-auto" />
+        <a href="/index.html" class="inline-flex items-center rounded-xl px-2 py-1 bg-inverse/95">
+          <img data-logo-img src="/public/almaarefa-logo.png" alt="Almaarefa University" class="h-10 w-auto" />
           <span style="display:none" class="font-bold text-base text-logo px-2">ALMAAREFA UNIVERSITY</span>
         </a>
         <div>
@@ -42,12 +42,12 @@
     </div>
   </div>
 
-  <!-- Right Column: Login Form -->
+  <!-- Right Column: Login / Forgot Password / OTP Panel -->
   <div class="lg:col-span-7 flex flex-col justify-center items-center p-6 sm:p-12">
     <div class="w-full max-w-md flex justify-between items-center mb-4">
       <div class="lg:hidden">
-        <a href="index.html" class="inline-flex items-center rounded-xl px-2 py-1 bg-inverse/95 border border-line">
-          <img data-logo-img src="public/almaarefa-logo.png" alt="Almaarefa University" class="h-7 w-auto" />
+        <a href="/index.html" class="inline-flex items-center rounded-xl px-2 py-1 bg-inverse/95 border border-line">
+          <img data-logo-img src="/public/almaarefa-logo.png" alt="Almaarefa University" class="h-7 w-auto" />
           <span style="display:none" class="font-bold text-sm text-logo px-1">ALMAAREFA</span>
         </a>
       </div>
@@ -56,14 +56,25 @@
 
     <div class="w-full max-w-md space-y-6">
       <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 sm:p-8">
-        <div class="mb-6">
+        <div id="panel-header-login" class="mb-6">
           <h2 class="text-2xl font-bold text-slate-900">Welcome back</h2>
           <p class="text-sm text-slate-500 mt-1">Sign in with your official Almaarefa University email</p>
+        </div>
+
+        <div id="panel-header-forgot" class="hidden mb-6">
+          <h2 class="text-2xl font-bold text-slate-900">Reset your password</h2>
+          <p class="text-sm text-slate-500 mt-1">Enter your @student.um.edu.sa email to receive a reset link</p>
+        </div>
+
+        <div id="panel-header-otp" class="hidden mb-6">
+          <h2 class="text-2xl font-bold text-slate-900">Verify your email</h2>
+          <p class="text-sm text-slate-500 mt-1">Enter the OTP code sent to <strong id="login-otp-email" class="text-slate-800"></strong></p>
         </div>
 
         <div id="login-notice" class="hidden mb-5 p-3.5 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs"></div>
         <div id="login-error" role="alert" class="hidden mb-5 p-3.5 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs"></div>
 
+        <!-- View 1: Sign In Form -->
         <form id="login-form" class="space-y-4" novalidate>
           <div>
             <label for="universityEmail" class="block text-xs font-semibold text-slate-700 mb-1.5">University Email Address</label>
@@ -79,15 +90,32 @@
           </div>
 
           <div>
-            <label for="password" class="block text-xs font-semibold text-slate-700 mb-1.5">Password</label>
-            <input
-              id="password"
-              type="password"
-              autocomplete="current-password"
-              placeholder="••••••••••••"
-              required
-              class="w-full px-4 py-2.5 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors"
-            />
+            <div class="flex items-center justify-between mb-1.5">
+              <label for="password" class="block text-xs font-semibold text-slate-700">Password</label>
+              <button type="button" id="open-forgot-btn" class="text-xs font-semibold text-brand-700 hover:underline cursor-pointer">
+                Forgot password?
+              </button>
+            </div>
+            <div class="relative">
+              <input
+                id="password"
+                type="password"
+                autocomplete="current-password"
+                placeholder="••••••••••••"
+                required
+                class="w-full ps-4 pe-11 py-2.5 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors"
+              />
+              <button
+                type="button"
+                data-password-toggle="password"
+                aria-label="Show password"
+                aria-pressed="false"
+                title="Show password"
+                class="absolute end-2 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-slate-500 hover:text-slate-800 hover:bg-surface-1 transition-colors cursor-pointer"
+              >
+                <i data-lucide="eye" class="w-4 h-4"></i>
+              </button>
+            </div>
             <p id="password-error" class="hidden mt-1.5 text-xs text-red-700 font-medium"></p>
           </div>
 
@@ -101,19 +129,85 @@
           </button>
         </form>
 
+        <!-- View 2: Forgot Password Form -->
+        <form id="forgot-form" class="hidden space-y-4" novalidate>
+          <div>
+            <label for="forgotEmail" class="block text-xs font-semibold text-slate-700 mb-1.5">University Email Address</label>
+            <input
+              id="forgotEmail"
+              type="email"
+              autocomplete="email"
+              placeholder="s123456@student.um.edu.sa"
+              required
+              class="w-full px-4 py-2.5 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors"
+            />
+          </div>
+
+          <div id="dev-reset-hint" class="hidden p-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-xs"></div>
+
+          <button
+            id="forgot-submit-btn"
+            type="submit"
+            class="w-full py-2.5 px-4 rounded-lg bg-brand-700 hover:bg-brand-800 disabled:opacity-60 disabled:cursor-not-allowed text-inverse font-semibold text-sm shadow-sm flex items-center justify-center gap-2 transition cursor-pointer"
+          >
+            <span id="forgot-btn-label">Send Password Reset Link</span>
+          </button>
+
+          <button type="button" id="back-to-login-from-forgot" class="w-full text-center text-xs font-semibold text-slate-600 hover:text-brand-700 hover:underline cursor-pointer">
+            ← Back to Sign In
+          </button>
+        </form>
+
+        <!-- View 3: Unconfirmed Email OTP Form -->
+        <form id="login-otp-form" class="hidden space-y-4" novalidate>
+          <div id="login-dev-otp-hint" class="hidden p-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-xs"></div>
+
+          <div>
+            <label for="loginOtpCode" class="block text-xs font-semibold text-slate-700 mb-1.5">6-Digit Verification Code</label>
+            <input
+              id="loginOtpCode"
+              type="text"
+              inputmode="numeric"
+              autocomplete="one-time-code"
+              maxlength="10"
+              placeholder="123456"
+              required
+              class="w-full px-4 py-2.5 text-base tracking-[0.35em] text-center font-bold rounded-lg border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors"
+            />
+          </div>
+
+          <button
+            id="login-otp-submit-btn"
+            type="submit"
+            class="w-full py-2.5 px-4 rounded-lg bg-brand-700 hover:bg-brand-800 disabled:opacity-60 disabled:cursor-not-allowed text-inverse font-semibold text-sm shadow-sm cursor-pointer"
+          >
+            <span id="login-otp-btn-label">Verify Email &amp; Sign In</span>
+          </button>
+
+          <div class="flex items-center justify-between text-xs pt-1">
+            <button type="button" id="login-resend-otp-btn" class="font-semibold text-brand-700 hover:underline cursor-pointer">
+              Resend OTP code
+            </button>
+            <button type="button" id="back-to-login-from-otp" class="text-slate-600 hover:text-slate-900 hover:underline cursor-pointer">
+              ← Back to Sign In
+            </button>
+          </div>
+        </form>
+
         <div class="mt-6 pt-5 border-t border-line text-center text-xs text-slate-600">
           New student at Almaarefa University?
-          <a href="register.html" class="font-semibold text-brand-700 hover:text-brand-800 underline">Create verified student account</a>
+          <a href="/register.html" class="font-semibold text-brand-700 hover:text-brand-800 underline">Create verified student account</a>
         </div>
       </div>
     </div>
   </div>
 
-  <script src="js/config.js"></script>
-  <script src="js/utils/validators.js"></script>
-  <script src="js/services/api.js"></script>
-  <script src="js/services/auth.service.js"></script>
-  <script src="js/components/theme.js"></script>
-  <script src="js/login.js"></script>
+  <script src="/js/config.js"></script>
+  <script src="/js/utils/validators.js"></script>
+  <script src="/js/utils/password-toggle.js"></script>
+  <script src="/js/services/api.js"></script>
+  <script src="/js/services/auth.service.js"></script>
+  <script src="/js/components/theme.js"></script>
+  <script src="/js/login.js"></script>
 </body>
 </html>

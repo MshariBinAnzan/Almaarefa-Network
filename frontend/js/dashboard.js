@@ -1,16 +1,102 @@
 (function () {
-  const { getInitials, pluralize, formatShortDate, formatEventDate, escapeHtml } = window.Validators;
+  const { pluralize, formatShortDate, formatEventDate, escapeHtml } =
+    window.Validators;
 
-  const MAX_ID_FILE_BYTES = 5 * 1024 * 1024;
-  const ACCEPTED_ID_TYPES = ['image/jpeg', 'image/png', 'application/pdf'];
+  const ACCEPTED_POST_FILE_ATTR =
+    '.jpg,.jpeg,.png,.webp,.gif,.pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.txt,.zip';
+  const ACCEPTED_AVATAR_TYPES = [
+    'image/jpeg',
+    'image/png',
+    'image/webp',
+    'image/gif',
+  ];
+  const MAX_AVATAR_BYTES = 5 * 1024 * 1024;
 
-  const initialParams = new URLSearchParams(window.location.search);
+  function parseInitialRoute() {
+    const pathname = window.location.pathname || '/';
+    const profileMatch = pathname.match(/^\/profile\/([^/]+)\/?$/i);
+    if (profileMatch) {
+      return {
+        section: 'profile',
+        profileUserId: decodeURIComponent(profileMatch[1]),
+        groupId: null,
+        groupSubtab: 'posts',
+        clubId: null,
+        clubSubtab: 'posts',
+        roomType: null,
+        roomId: null,
+      };
+    }
+    if (/^\/profile\/?$/i.test(pathname)) {
+      return {
+        section: 'profile',
+        profileUserId: null,
+        groupId: null,
+        groupSubtab: 'posts',
+        clubId: null,
+        clubSubtab: 'posts',
+        roomType: null,
+        roomId: null,
+      };
+    }
+    const clubMatch = pathname.match(/^\/clubs\/([^/]+)\/?$/i);
+    if (clubMatch) {
+      const qs = new URLSearchParams(window.location.search);
+      const sub = qs.get('subtab');
+      return {
+        section: 'club_detail',
+        profileUserId: null,
+        groupId: null,
+        groupSubtab: 'posts',
+        clubId: decodeURIComponent(clubMatch[1]),
+        clubSubtab: sub === 'files' || sub === 'members' ? sub : 'posts',
+        roomType: null,
+        roomId: null,
+      };
+    }
+    if (/^\/clubs\/?$/i.test(pathname)) {
+      return {
+        section: 'clubs',
+        profileUserId: null,
+        groupId: null,
+        groupSubtab: 'posts',
+        clubId: null,
+        clubSubtab: 'posts',
+        roomType: null,
+        roomId: null,
+      };
+    }
+
+    const params = new URLSearchParams(window.location.search);
+    const groupSub = params.get('subtab');
+    return {
+      section: params.get('tab') || 'feed',
+      profileUserId: params.get('userId') || null,
+      groupId: params.get('groupId') || null,
+      groupSubtab:
+        groupSub === 'files' || groupSub === 'members' ? groupSub : 'posts',
+      clubId: params.get('clubId') || null,
+      clubSubtab:
+        groupSub === 'files' || groupSub === 'members' ? groupSub : 'posts',
+      roomType: params.get('roomType') || null,
+      roomId: params.get('roomId') || null,
+    };
+  }
+
+  const initialRoute = parseInitialRoute();
 
   const state = {
     user: window.AuthService.getCurrentUser(),
-    activeSection: initialParams.get('tab') || 'feed',
+    activeSection: initialRoute.section,
     feedFilter: 'ALL',
     searchQuery: '',
+    userSearch: {
+      query: '',
+      open: false,
+      loading: false,
+      results: [],
+      error: null,
+    },
     isBootstrapping: true,
     loadError: null,
     feedLoading: false,
@@ -23,43 +109,93 @@
     bookmarksLoading: false,
     bookmarksError: null,
     classGroups: [],
+    courseDetail: {
+      groupId: initialRoute.groupId,
+      group: null,
+      subtab: initialRoute.groupSubtab || 'posts',
+      posts: [],
+      postsLoading: false,
+      postsError: null,
+      files: [],
+      filesLoading: false,
+      filesError: null,
+      filesSearch: '',
+      filesType: 'all',
+      filesSource: 'all',
+      members: [],
+      membersLoading: false,
+      newPostContent: '',
+      newPostFiles: [],
+      isPublishing: false,
+    },
     clubs: [],
+    clubDetail: {
+      clubId: initialRoute.clubId,
+      club: null,
+      subtab: initialRoute.clubSubtab || 'posts',
+      posts: [],
+      postsLoading: false,
+      postsError: null,
+      files: [],
+      filesLoading: false,
+      filesError: null,
+      filesSearch: '',
+      filesType: 'all',
+      filesSource: 'all',
+      members: [],
+      membersLoading: false,
+      events: [],
+      newPostContent: '',
+      newPostType: 'CLUB_EVENT',
+      newPostFiles: [],
+      isPublishing: false,
+    },
     events: [],
     reportedPostIds: new Set(),
-    expandedComments: {}, // { [postId]: { loading, items, draft, submitting, error } }
+    expandedComments: {},
     chat: {
-      roomType: initialParams.get('roomType') || null,
-      roomId: initialParams.get('roomId') || null,
+      roomType: initialRoute.roomType,
+      roomId: initialRoute.roomId,
       room: null,
       messages: [],
       loading: false,
       error: null,
       errorCode: null,
       draft: '',
+      pendingFiles: [],
       sending: false,
       status: 'disconnected',
+    },
+    profileView: {
+      userId: initialRoute.profileUserId,
+      profile: null,
+      posts: [],
+      loading: false,
+      error: null,
+      followBusy: false,
+      avatarBusy: false,
     },
     showEventForm: false,
     isSubmittingEvent: false,
     eventFormError: null,
     eventDraft: null,
-    deleteOwnPostModal: null, // { postId, preview, submitting }
-    adminDeleteModal: null, // { postId, preview, reasonCategory, reasonText, error, submitting }
-    verificationStatus: null,
-    idFile: null,
-    idFileError: null,
-    isSubmittingVerification: false,
+    deleteOwnPostModal: null,
+    editPostModal: null, // { postId, content, postType, attachments, newFiles, error, submitting }
+    adminDeleteModal: null,
+    filePreviewModal: null,
     showClubProposalForm: false,
     isSubmittingClubProposal: false,
     clubProposalError: null,
     adminReports: [],
-    adminVerifications: [],
     confirmingDeleteReportId: null,
     busyIds: new Set(),
   };
 
   let toastTimer = null;
-  let searchTimer = null;
+  let userSearchTimer = null;
+  let userSearchSeq = 0;
+  let courseFilesTimer = null;
+  let clubFilesTimer = null;
   let chatSubscription = null;
 
   function getCurrentUserId() {
@@ -70,6 +206,16 @@
     const uid = getCurrentUserId();
     const authorId = post?.author?.userId || post?.authorId || null;
     return Boolean(uid && authorId && uid === authorId);
+  }
+
+  function canManagePostClub(post) {
+    if (!post?.clubId) return false;
+    if (state.user?.role === 'ADMIN') return true;
+    if (state.clubDetail.clubId === post.clubId && state.clubDetail.club) {
+      return Boolean(state.clubDetail.club.canManage);
+    }
+    const club = state.clubs.find((c) => c.clubId === post.clubId);
+    return Boolean(club?.canManage);
   }
 
   function isPostBookmarked(post) {
@@ -87,12 +233,247 @@
     });
   }
 
+  function formatFileSize(bytes) {
+    const n = Number(bytes || 0);
+    if (!n) return '';
+    if (n < 1024) return `${n} B`;
+    if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+    return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  function getFileMeta(name, mimeType, attachmentType) {
+    const lowerName = (name || '').toLowerCase();
+    const lowerMime = (mimeType || '').toLowerCase();
+    if (lowerMime === 'application/pdf' || lowerName.endsWith('.pdf')) {
+      return {
+        label: 'PDF',
+        icon: 'file-text',
+        badgeCls: 'bg-red-50 text-red-700 border-red-200',
+        isPdf: true,
+        isImage: false,
+      };
+    }
+    if (
+      attachmentType === 'IMAGE' ||
+      lowerMime.startsWith('image/') ||
+      /\.(png|jpe?g|webp|gif)$/i.test(lowerName)
+    ) {
+      return {
+        label: 'IMAGE',
+        icon: 'image',
+        badgeCls: 'bg-teal-50 text-teal-700 border-teal-200',
+        isPdf: false,
+        isImage: true,
+      };
+    }
+    if (/\.(docx?)$/i.test(lowerName) || lowerMime.includes('word')) {
+      return {
+        label: 'DOCX',
+        icon: 'file-text',
+        badgeCls: 'bg-blue-50 text-blue-700 border-blue-200',
+        isPdf: false,
+        isImage: false,
+      };
+    }
+    if (/\.(pptx?)$/i.test(lowerName) || lowerMime.includes('presentation')) {
+      return {
+        label: 'PPTX',
+        icon: 'presentation',
+        badgeCls: 'bg-amber-50 text-amber-800 border-amber-200',
+        isPdf: false,
+        isImage: false,
+      };
+    }
+    return {
+      label: 'FILE',
+      icon: 'file',
+      badgeCls: 'bg-slate-100 text-slate-700 border-line',
+      isPdf: false,
+      isImage: false,
+    };
+  }
+
+  function isProtectedFileUrl(url, visibility) {
+    if (visibility === 'CLUB_PRIVATE') return true;
+    const raw = String(url || '');
+    return (
+      /\/api\/v1\/clubs\/[^/]+\/files\/[^/]+\/download/i.test(raw) ||
+      /\/api\/v1\/uploads\/private\//i.test(raw)
+    );
+  }
+
+  function closeFilePreviewModal() {
+    if (state.filePreviewModal?.blobUrl) {
+      try {
+        URL.revokeObjectURL(state.filePreviewModal.blobUrl);
+      } catch {
+        // Ignore URL revoke failures
+      }
+    }
+    state.filePreviewModal = null;
+  }
+
+  async function openFilePreview({ name, url, mimeType, attachmentType, visibility }) {
+    closeFilePreviewModal();
+    const needsAuth = isProtectedFileUrl(url, visibility);
+    state.filePreviewModal = {
+      name: name || 'Attachment',
+      url: url || '',
+      mimeType: mimeType || '',
+      attachmentType: attachmentType || 'DOCUMENT',
+      visibility: visibility || 'PUBLIC',
+      loading: needsAuth,
+      error: null,
+      blobUrl: null,
+    };
+    renderModal();
+
+    if (!needsAuth) return;
+
+    try {
+      const res = await window.ApiClient.fetchAuthorizedBlob(url);
+      if (!state.filePreviewModal || state.filePreviewModal.url !== url) {
+        URL.revokeObjectURL(res.blobUrl);
+        return;
+      }
+      state.filePreviewModal.blobUrl = res.blobUrl;
+      state.filePreviewModal.loading = false;
+      renderModal();
+    } catch (err) {
+      if (!state.filePreviewModal || state.filePreviewModal.url !== url) return;
+      state.filePreviewModal.loading = false;
+      state.filePreviewModal.error = err?.message || 'You do not have permission to preview this file.';
+      renderModal();
+    }
+  }
+
+  async function triggerProtectedDownload({ url, fileName, visibility }) {
+    if (!url) return;
+    if (!isProtectedFileUrl(url, visibility)) {
+      window.open(url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+    try {
+      const downloadUrl = url.includes('download=')
+        ? url
+        : `${url}${url.includes('?') ? '&' : '?'}download=1`;
+      const res = await window.ApiClient.fetchAuthorizedBlob(downloadUrl);
+      const a = document.createElement('a');
+      a.href = res.blobUrl;
+      a.download = fileName || 'club-file';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => {
+        try {
+          URL.revokeObjectURL(res.blobUrl);
+        } catch {
+          // Ignore revoke failure
+        }
+      }, 4000);
+    } catch (err) {
+      showToast(err?.message || 'Unable to download this file.', true);
+    }
+  }
+
+  function renderUserAvatar(userLike, size = 'card', extraClass = '') {
+    const profile = userLike?.profile || userLike || {};
+    return window.UserAvatar.render({
+      fullName: profile.fullName || userLike?.fullName || 'Student',
+      avatarUrl: profile.avatarUrl ?? userLike?.avatarUrl ?? null,
+      departmentCode:
+        profile.departmentCode ||
+        profile.department?.code ||
+        userLike?.departmentCode ||
+        userLike?.department?.code ||
+        null,
+      departmentName:
+        profile.departmentName ||
+        profile.department?.name ||
+        userLike?.departmentName ||
+        userLike?.department?.name ||
+        null,
+      size,
+      extraClass,
+    });
+  }
+
+  function syncCurrentUserAvatar(newAvatarUrl) {
+    const myId = getCurrentUserId();
+    if (state.user) {
+      state.user = {
+        ...state.user,
+        profile: {
+          ...(state.user.profile || {}),
+          avatarUrl: newAvatarUrl,
+        },
+      };
+      try {
+        localStorage.setItem(
+          window.ApiClient.TOKEN_KEYS.USER,
+          JSON.stringify(state.user)
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    if (state.profileView.profile && state.profileView.profile.userId === myId) {
+      state.profileView.profile = {
+        ...state.profileView.profile,
+        avatarUrl: newAvatarUrl,
+      };
+    }
+
+    const updatePostAuthor = (p) =>
+      p.author?.userId === myId
+        ? { ...p, author: { ...p.author, avatarUrl: newAvatarUrl } }
+        : p;
+
+    state.posts = state.posts.map(updatePostAuthor);
+    state.bookmarks = state.bookmarks.map(updatePostAuthor);
+    state.courseDetail.posts = state.courseDetail.posts.map(updatePostAuthor);
+    state.clubDetail.posts = state.clubDetail.posts.map(updatePostAuthor);
+    state.profileView.posts = state.profileView.posts.map(updatePostAuthor);
+
+    const updateMember = (m) =>
+      m.userId === myId ? { ...m, avatarUrl: newAvatarUrl } : m;
+    state.courseDetail.members = state.courseDetail.members.map(updateMember);
+    state.clubDetail.members = state.clubDetail.members.map(updateMember);
+
+    const updateFileUploader = (f) =>
+      f.uploader?.userId === myId
+        ? { ...f, uploader: { ...f.uploader, avatarUrl: newAvatarUrl } }
+        : f;
+    state.courseDetail.files = state.courseDetail.files.map(updateFileUploader);
+    state.clubDetail.files = state.clubDetail.files.map(updateFileUploader);
+
+    Object.keys(state.expandedComments).forEach((pid) => {
+      const entry = state.expandedComments[pid];
+      if (entry?.items?.length) {
+        entry.items = entry.items.map((c) =>
+          c.author?.userId === myId
+            ? { ...c, author: { ...c.author, avatarUrl: newAvatarUrl } }
+            : c
+        );
+      }
+    });
+  }
+
   function getTodayDateValue() {
     const now = new Date();
     const y = now.getFullYear();
     const m = String(now.getMonth() + 1).padStart(2, '0');
     const d = String(now.getDate()).padStart(2, '0');
     return `${y}-${m}-${d}`;
+  }
+
+  function updateBrowserUrl(url, replace = false) {
+    if (replace) {
+      window.history.replaceState(null, '', url);
+    } else {
+      window.history.pushState(null, '', url);
+    }
   }
 
   function closeChatStream() {
@@ -184,12 +565,97 @@
       { id: 'courses', label: 'Course Groups', icon: 'book-open' },
       { id: 'clubs', label: 'Student Clubs', icon: 'users' },
       { id: 'calendar', label: 'Events Calendar', icon: 'calendar' },
-      { id: 'profile', label: 'My Profile & ID', icon: 'user' },
+      { id: 'profile', label: 'My Profile', icon: 'user' },
     ];
     if (state.user?.role === 'ADMIN') {
       items.push({ id: 'admin', label: 'Moderation Panel', icon: 'shield-alert' });
     }
     return items;
+  }
+
+  function renderUserSearchDropdown() {
+    const dropdown = document.getElementById('global-search-dropdown');
+    if (!dropdown) return;
+
+    const { query, open, loading, results, error } = state.userSearch;
+    if (!open || !query) {
+      dropdown.classList.add('hidden');
+      dropdown.innerHTML = '';
+      return;
+    }
+
+    dropdown.classList.remove('hidden');
+
+    if (loading) {
+      dropdown.innerHTML = `
+        <div class="p-4 flex items-center gap-2.5 text-xs text-slate-600">
+          <div class="w-4 h-4 border-2 border-brand-600 border-t-transparent rounded-full animate-spin shrink-0"></div>
+          <span>Searching Almaarefa students…</span>
+        </div>
+      `;
+      return;
+    }
+
+    if (error) {
+      dropdown.innerHTML = `
+        <div class="p-3.5 text-xs text-red-700">${escapeHtml(error)}</div>
+      `;
+      return;
+    }
+
+    const usersHtml =
+      results.length === 0
+        ? `<div class="p-4 text-center text-xs text-slate-500">No students found matching “${escapeHtml(query)}”.</div>`
+        : `<div class="py-1.5">
+            <div class="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Students</div>
+            ${results
+              .map((u) => {
+                const major = u.department?.name || 'Almaarefa University';
+                const yearText = u.academicYear ? ` · Year ${u.academicYear}` : '';
+                return `
+                  <button
+                    type="button"
+                    role="option"
+                    data-search-profile="${escapeHtml(u.userId)}"
+                    class="w-full px-3 py-2.5 flex items-center gap-3 hover:bg-surface-2 transition-colors text-start cursor-pointer"
+                  >
+                    ${renderUserAvatar(u, 'md')}
+                    <div class="min-w-0 flex-1">
+                      <div class="flex items-center gap-1.5">
+                        <span class="text-sm font-semibold text-slate-900 truncate">${escapeHtml(u.fullName)}</span>
+                        ${
+                          u.isVerified
+                            ? '<i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-brand-600 shrink-0"></i>'
+                            : ''
+                        }
+                      </div>
+                      <p class="text-xs text-slate-500 truncate">
+                        @${escapeHtml(u.username)} · ${escapeHtml(major)}${escapeHtml(yearText)}
+                      </p>
+                    </div>
+                    <i data-lucide="chevron-right" class="w-4 h-4 text-slate-400 shrink-0"></i>
+                  </button>
+                `;
+              })
+              .join('')}
+          </div>`;
+
+    dropdown.innerHTML = `
+      ${usersHtml}
+      <div class="border-t border-line bg-surface-2 px-3 py-2">
+        <button
+          type="button"
+          id="search-posts-fallback-btn"
+          class="w-full flex items-center justify-between gap-2 text-xs font-semibold text-brand-700 hover:underline cursor-pointer"
+        >
+          <span class="truncate">Search posts for “${escapeHtml(query)}”</span>
+          <i data-lucide="arrow-right" class="w-3.5 h-3.5 shrink-0"></i>
+        </button>
+      </div>
+    `;
+    if (window.lucide) {
+      window.lucide.createIcons({ nodes: [dropdown] });
+    }
   }
 
   function renderShell() {
@@ -202,48 +668,61 @@
 
     const navUser = document.getElementById('navbar-user');
     if (navUser) {
+      const myId = getCurrentUserId();
       const fullName = user.profile?.fullName || user.universityEmail;
       const deptName =
         user.profile?.departmentName ||
         user.profile?.department?.name ||
         user.universityEmail;
       navUser.innerHTML = `
-        <div class="text-end hidden sm:block">
-          <div class="flex items-center justify-end gap-1 font-semibold">
-            <span class="text-sm text-slate-900">${escapeHtml(fullName)}</span>
-            ${
-              user.isVerified
-                ? '<i data-lucide="check-circle-2" class="w-4 h-4 text-brand-600 shrink-0" title="Verified Student"></i>'
-                : '<i data-lucide="alert-triangle" class="w-4 h-4 text-amber-500 shrink-0" title="Verification Pending"></i>'
-            }
+        <a
+          href="/profile/${escapeHtml(myId || '')}"
+          data-open-profile="${escapeHtml(myId || '')}"
+          class="group flex items-center gap-2.5 cursor-pointer rounded-xl px-1.5 py-1 hover:bg-surface-2 transition-colors"
+          title="View your profile"
+        >
+          <div class="text-end hidden sm:block">
+            <div class="flex items-center justify-end gap-1 font-semibold">
+              <span class="text-sm text-slate-900 group-hover:text-brand-700 group-hover:underline">${escapeHtml(fullName)}</span>
+              <i data-lucide="check-circle-2" class="w-4 h-4 text-brand-600 shrink-0" title="Verified Student"></i>
+            </div>
+            <div class="flex items-center justify-end gap-1.5 text-xs text-slate-500">
+              <span>${escapeHtml(deptName)}</span>
+              <span class="px-1.5 py-0.2 bg-slate-100 text-slate-700 rounded font-medium text-[10px]">${escapeHtml(user.role)}</span>
+            </div>
           </div>
-          <div class="flex items-center justify-end gap-1.5 text-xs text-slate-500">
-            <span>${escapeHtml(deptName)}</span>
-            <span class="px-1.5 py-0.2 bg-slate-100 text-slate-700 rounded font-medium text-[10px]">${escapeHtml(user.role)}</span>
-          </div>
-        </div>
-        <div class="w-9 h-9 rounded-full bg-brand-100 text-brand-700 font-bold flex items-center justify-center text-sm border border-line">
-          ${getInitials(fullName)}
-        </div>
+          ${renderUserAvatar(user, 'md', 'group-hover:ring-2 group-hover:ring-brand-500/40 transition')}
+        </a>
         <button type="button" id="logout-btn" title="Sign out" aria-label="Sign out" class="p-2 font-medium text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition cursor-pointer">
           <i data-lucide="log-out" class="w-4 h-4"></i>
         </button>
       `;
     }
 
-    const banner = document.getElementById('unverified-banner');
-    if (banner) banner.classList.toggle('hidden', !!user.isVerified);
     const trustStatus = document.getElementById('trust-card-status');
     if (trustStatus) {
-      trustStatus.textContent = `Status: ${user.isVerified ? 'Verified ID' : 'Pending ID Proof'}`;
+      trustStatus.textContent = 'Status: Verified Student';
     }
 
     const navItems = getNavItems();
+    const myId = getCurrentUserId();
+    const isViewingOwnProfile =
+      state.activeSection === 'profile' &&
+      (!state.profileView.userId || state.profileView.userId === myId);
+
     const desktopNav = document.getElementById('desktop-nav');
     if (desktopNav) {
       desktopNav.innerHTML = navItems
         .map((item) => {
-          const isActive = state.activeSection === item.id;
+          const isActive =
+            item.id === 'profile'
+              ? isViewingOwnProfile
+              : state.activeSection === item.id ||
+                (state.activeSection === 'course_detail' && item.id === 'courses') ||
+                (state.activeSection === 'club_detail' && item.id === 'clubs') ||
+                (state.activeSection === 'chat' &&
+                  ((state.chat.roomType === 'course' && item.id === 'courses') ||
+                    (state.chat.roomType === 'club' && item.id === 'clubs')));
           return `
             <button
               type="button"
@@ -267,10 +746,14 @@
       mobileNav.innerHTML = navItems
         .map((item) => {
           const isActive =
-            state.activeSection === item.id ||
-            (state.activeSection === 'chat' &&
-              ((state.chat.roomType === 'course' && item.id === 'courses') ||
-                (state.chat.roomType === 'club' && item.id === 'clubs')));
+            item.id === 'profile'
+              ? isViewingOwnProfile
+              : state.activeSection === item.id ||
+                (state.activeSection === 'course_detail' && item.id === 'courses') ||
+                (state.activeSection === 'club_detail' && item.id === 'clubs') ||
+                (state.activeSection === 'chat' &&
+                  ((state.chat.roomType === 'course' && item.id === 'courses') ||
+                    (state.chat.roomType === 'club' && item.id === 'clubs')));
           return `
             <button
               type="button"
@@ -331,7 +814,9 @@
     if (state.activeSection === 'feed') main.innerHTML = renderFeedSection();
     else if (state.activeSection === 'bookmarks') main.innerHTML = renderBookmarksSection();
     else if (state.activeSection === 'courses') main.innerHTML = renderCoursesSection();
+    else if (state.activeSection === 'course_detail') main.innerHTML = renderCourseDetailSection();
     else if (state.activeSection === 'clubs') main.innerHTML = renderClubsSection();
+    else if (state.activeSection === 'club_detail') main.innerHTML = renderClubDetailSection();
     else if (state.activeSection === 'chat') main.innerHTML = renderChatSection();
     else if (state.activeSection === 'calendar') main.innerHTML = renderCalendarSection();
     else if (state.activeSection === 'profile') main.innerHTML = renderProfileSection();
@@ -341,6 +826,168 @@
   function renderModal() {
     const container = document.getElementById('modal-container');
     if (!container) return;
+
+    if (state.filePreviewModal) {
+      const f = state.filePreviewModal;
+      const meta = getFileMeta(f.name, f.mimeType, f.attachmentType);
+      const isProtected = isProtectedFileUrl(f.url, f.visibility);
+      const viewUrl = f.blobUrl || f.url;
+      container.innerHTML = `
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-xs p-4" data-modal-backdrop>
+          <div role="dialog" aria-modal="true" aria-labelledby="file-preview-title" class="w-full max-w-4xl bg-surface-1 rounded-2xl border border-line shadow-xl overflow-hidden flex flex-col max-h-[90dvh]">
+            <div class="px-5 py-3.5 border-b border-line flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <span class="text-[10px] font-bold px-2 py-0.5 rounded border ${meta.badgeCls} shrink-0">${meta.label}</span>
+                ${
+                  isProtected
+                    ? `<span class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-200 shrink-0"><i data-lucide="lock" class="w-3 h-3"></i>Members Only</span>`
+                    : ''
+                }
+                <h2 id="file-preview-title" class="text-sm font-bold text-slate-900 truncate">${escapeHtml(f.name)}</h2>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                ${
+                  !isProtected || f.blobUrl
+                    ? `<a href="${escapeHtml(viewUrl)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:bg-surface-2 border border-line px-3 min-h-8 rounded-lg">
+                        <i data-lucide="external-link" class="w-3.5 h-3.5"></i>
+                        <span>Open tab</span>
+                      </a>`
+                    : ''
+                }
+                ${
+                  isProtected
+                    ? `<button type="button" data-download-file data-file-url="${escapeHtml(f.url)}" data-file-name="${escapeHtml(f.name)}" data-file-visibility="${escapeHtml(f.visibility || 'CLUB_PRIVATE')}" class="inline-flex items-center gap-1.5 text-xs font-semibold bg-brand-700 hover:bg-brand-800 text-inverse px-3 min-h-8 rounded-lg cursor-pointer">
+                        <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                        <span>Download</span>
+                      </button>`
+                    : `<a href="${escapeHtml(f.url)}" download="${escapeHtml(f.name)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs font-semibold bg-brand-700 hover:bg-brand-800 text-inverse px-3 min-h-8 rounded-lg">
+                        <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                        <span>Download</span>
+                      </a>`
+                }
+                <button type="button" data-close-modal aria-label="Close preview" class="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-surface-2 cursor-pointer">
+                  <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+            <div class="flex-1 bg-surface-2 p-4 overflow-auto flex items-center justify-center min-h-[360px]">
+              ${
+                f.loading
+                  ? `<div class="text-center space-y-2 p-8">
+                      <div class="w-6 h-6 border-2 border-brand-600 border-t-transparent rounded-full animate-spin mx-auto"></div>
+                      <p class="text-xs text-slate-600">Loading protected file preview…</p>
+                    </div>`
+                  : f.error
+                  ? `<div class="text-center space-y-2 p-8 max-w-md">
+                      <i data-lucide="lock" class="w-10 h-10 text-red-600 mx-auto"></i>
+                      <p class="text-sm font-bold text-slate-900">Access Restricted</p>
+                      <p class="text-xs text-slate-600">${escapeHtml(f.error)}</p>
+                    </div>`
+                  : meta.isImage
+                  ? `<img src="${escapeHtml(viewUrl)}" alt="${escapeHtml(f.name)}" class="max-w-full max-h-[72dvh] rounded-lg object-contain shadow-sm" />`
+                  : meta.isPdf
+                  ? `<iframe src="${escapeHtml(viewUrl)}" title="${escapeHtml(f.name)}" class="w-full h-[72dvh] rounded-lg border border-line bg-white"></iframe>`
+                  : `<div class="text-center space-y-3 p-8">
+                      <i data-lucide="file-text" class="w-12 h-12 text-brand-600 mx-auto"></i>
+                      <p class="text-sm font-semibold text-slate-900">${escapeHtml(f.name)}</p>
+                      <p class="text-xs text-slate-600">Preview is not available for this format. Download or open it directly.</p>
+                      ${
+                        isProtected
+                          ? `<button type="button" data-download-file data-file-url="${escapeHtml(f.url)}" data-file-name="${escapeHtml(f.name)}" data-file-visibility="${escapeHtml(f.visibility || 'CLUB_PRIVATE')}" class="inline-flex items-center gap-1.5 text-xs font-semibold bg-brand-700 hover:bg-brand-800 text-inverse px-4 min-h-9 rounded-lg cursor-pointer">
+                              <i data-lucide="download" class="w-4 h-4"></i>
+                              <span>Download File</span>
+                            </button>`
+                          : `<a href="${escapeHtml(f.url)}" download="${escapeHtml(f.name)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs font-semibold bg-brand-700 hover:bg-brand-800 text-inverse px-4 min-h-9 rounded-lg">
+                              <i data-lucide="download" class="w-4 h-4"></i>
+                              <span>Download File</span>
+                            </a>`
+                      }
+                    </div>`
+              }
+            </div>
+          </div>
+        </div>
+      `;
+      if (window.lucide) window.lucide.createIcons();
+      return;
+    }
+
+    if (state.editPostModal) {
+      const m = state.editPostModal;
+      container.innerHTML = `
+        <div class="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4" data-modal-backdrop>
+          <form id="edit-post-modal-form" role="dialog" aria-modal="true" aria-labelledby="edit-post-modal-title" class="w-full max-w-lg bg-surface-1 rounded-2xl border border-line shadow-xl p-6 space-y-4">
+            <div class="flex items-center justify-between gap-2">
+              <h2 id="edit-post-modal-title" class="text-base font-bold text-slate-900">Edit Post</h2>
+              <button type="button" data-close-modal ${m.submitting ? 'disabled' : ''} class="p-1.5 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-surface-2 cursor-pointer">
+                <i data-lucide="x" class="w-4 h-4"></i>
+              </button>
+            </div>
+            ${
+              m.error
+                ? `<div role="alert" class="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">${escapeHtml(m.error)}</div>`
+                : ''
+            }
+            <div>
+              <label for="edit-post-content" class="block text-xs font-semibold text-slate-700 mb-1">Post Content</label>
+              <textarea id="edit-post-content" rows="4" required maxlength="10000" class="w-full px-3.5 py-2.5 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 focus:border-brand-500 outline-none resize-y">${escapeHtml(m.content || '')}</textarea>
+            </div>
+            <div class="space-y-2">
+              <div class="flex items-center justify-between">
+                <span class="text-xs font-semibold text-slate-700">Attachments</span>
+                <label for="edit-post-files-input" class="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:underline cursor-pointer">
+                  <i data-lucide="paperclip" class="w-3.5 h-3.5"></i>
+                  <span>Add PDF / Files</span>
+                  <input id="edit-post-files-input" type="file" multiple accept="${ACCEPTED_POST_FILE_ATTR}" class="sr-only" />
+                </label>
+              </div>
+              ${
+                m.attachments.length || m.newFiles.length
+                  ? `<ul class="flex flex-wrap gap-2">
+                      ${m.attachments
+                        .map(
+                          (att, idx) => `
+                        <li class="inline-flex items-center gap-1.5 text-xs bg-surface-2 border border-line px-2.5 py-1 rounded-lg">
+                          <i data-lucide="file-text" class="w-3.5 h-3.5 text-brand-600"></i>
+                          <span class="truncate max-w-[180px]">${escapeHtml(att.name)}</span>
+                          <button type="button" data-remove-edit-att="${idx}" class="text-slate-500 hover:text-red-600 cursor-pointer" aria-label="Remove attachment">
+                            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                          </button>
+                        </li>
+                      `
+                        )
+                        .join('')}
+                      ${m.newFiles
+                        .map(
+                          (f, idx) => `
+                        <li class="inline-flex items-center gap-1.5 text-xs bg-brand-50 border border-brand-200 px-2.5 py-1 rounded-lg">
+                          <i data-lucide="upload" class="w-3.5 h-3.5 text-brand-700"></i>
+                          <span class="truncate max-w-[180px]">${escapeHtml(f.name)}</span>
+                          <button type="button" data-remove-edit-newfile="${idx}" class="text-slate-500 hover:text-red-600 cursor-pointer" aria-label="Remove file">
+                            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                          </button>
+                        </li>
+                      `
+                        )
+                        .join('')}
+                    </ul>`
+                  : `<p class="text-xs text-slate-500">No files attached.</p>`
+              }
+            </div>
+            <div class="flex items-center justify-end gap-2 pt-2">
+              <button type="button" data-close-modal ${m.submitting ? 'disabled' : ''} class="bg-surface-2 border border-line hover:bg-surface-3 text-slate-700 text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer disabled:opacity-60">
+                Cancel
+              </button>
+              <button type="submit" ${m.submitting ? 'disabled' : ''} class="bg-brand-700 hover:bg-brand-800 text-inverse text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer disabled:opacity-60">
+                ${m.submitting ? 'Saving…' : 'Save Changes'}
+              </button>
+            </div>
+          </form>
+        </div>
+      `;
+      if (window.lucide) window.lucide.createIcons();
+      return;
+    }
 
     if (state.deleteOwnPostModal) {
       const m = state.deleteOwnPostModal;
@@ -352,8 +999,8 @@
                 <i data-lucide="trash-2" class="w-5 h-5"></i>
               </div>
               <div class="min-w-0 flex-1">
-                <h2 id="delete-own-modal-title" class="text-base font-bold text-slate-900">Delete your post?</h2>
-                <p class="text-xs text-slate-600 mt-1">This will permanently remove your post from the campus feed and any bookmarks.</p>
+                <h2 id="delete-own-modal-title" class="text-base font-bold text-slate-900">Delete post?</h2>
+                <p class="text-xs text-slate-600 mt-1">This will permanently remove this post from the feed, files list, and bookmarks.</p>
               </div>
             </div>
             ${
@@ -451,12 +1098,15 @@
                 ${entry.items
                   .map(
                     (c) => `
-                  <li class="p-2.5 rounded-lg bg-surface-2 border border-line text-xs space-y-1">
+                  <li class="p-2.5 rounded-lg bg-surface-2 border border-line text-xs space-y-1.5">
                     <div class="flex items-center justify-between gap-2">
-                      <span class="font-semibold text-slate-900">${escapeHtml(c.author?.fullName || 'Student')}</span>
+                      <a href="/profile/${escapeHtml(c.author?.userId || '')}" data-open-profile="${escapeHtml(c.author?.userId || '')}" class="group inline-flex items-center gap-2 cursor-pointer">
+                        ${renderUserAvatar(c.author, 'xs', 'group-hover:ring-2 group-hover:ring-brand-500/40 transition')}
+                        <span class="font-semibold text-slate-900 group-hover:text-brand-700 group-hover:underline">${escapeHtml(c.author?.fullName || 'Student')}</span>
+                      </a>
                       <span class="text-[11px] text-slate-500">${formatShortDate(c.createdAt)}</span>
                     </div>
-                    <p class="text-slate-700 whitespace-pre-line">${escapeHtml(c.content)}</p>
+                    <p class="text-slate-700 whitespace-pre-line ps-8">${escapeHtml(c.content)}</p>
                   </li>
                 `
                   )
@@ -489,24 +1139,88 @@
     GENERAL: { label: 'Campus Update', cls: 'bg-slate-100 text-slate-700 border-line' },
   };
 
-  function renderPostCard(post) {
+  function renderAttachmentCard(att) {
+    const meta = getFileMeta(att.name, att.mimeType, att.type);
+    const sizeText = formatFileSize(att.sizeBytes);
+    return `
+      <li class="rounded-xl bg-surface-2 border border-line overflow-hidden">
+        ${
+          meta.isImage
+            ? `<div class="border-b border-line bg-surface-0/40 max-h-72 overflow-hidden flex items-center justify-center">
+                <img src="${escapeHtml(att.url)}" alt="${escapeHtml(att.name)}" class="max-h-72 w-auto object-contain" />
+              </div>`
+            : ''
+        }
+        <div class="flex items-center justify-between gap-3 p-3">
+          <div class="flex items-center gap-2.5 min-w-0">
+            <div class="w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${meta.badgeCls}">
+              <i data-lucide="${meta.icon}" class="w-4 h-4"></i>
+            </div>
+            <div class="min-w-0">
+              <div class="text-xs font-semibold text-slate-900 truncate">${escapeHtml(att.name)}</div>
+              <div class="flex items-center gap-2 text-[11px] text-slate-500">
+                <span class="font-semibold">${meta.label}</span>
+                ${sizeText ? `<span>· ${sizeText}</span>` : ''}
+              </div>
+            </div>
+          </div>
+          <div class="flex items-center gap-1.5 shrink-0">
+            ${
+              meta.isPdf || meta.isImage
+                ? `<button
+                    type="button"
+                    data-preview-file
+                    data-file-name="${escapeHtml(att.name)}"
+                    data-file-url="${escapeHtml(att.url)}"
+                    data-file-mime="${escapeHtml(att.mimeType || '')}"
+                    data-file-type="${escapeHtml(att.type || '')}"
+                    class="inline-flex items-center gap-1 text-xs font-semibold text-slate-700 hover:text-brand-700 hover:bg-surface-1 border border-line px-2.5 min-h-8 rounded-md transition-colors cursor-pointer"
+                  >
+                    <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                    <span>Preview</span>
+                  </button>`
+                : ''
+            }
+            <a
+              href="${escapeHtml(att.url)}"
+              download="${escapeHtml(att.name)}"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 text-xs font-semibold text-brand-700 hover:bg-brand-50 px-2.5 min-h-8 rounded-md transition-colors cursor-pointer"
+            >
+              <i data-lucide="download" class="w-3.5 h-3.5"></i>
+              <span>Download</span>
+            </a>
+          </div>
+        </div>
+      </li>
+    `;
+  }
+
+  function renderPostCard(post, options = {}) {
     const meta = POST_TYPE_META[post.postType] || POST_TYPE_META.GENERAL;
     const isReported = state.reportedPostIds.has(post.postId);
+    const authorId = post.author?.userId || post.authorId || '';
     const authorName = post.author?.fullName || 'Almaarefa Student';
     const ownPost = isOwnPost(post);
     const isAdmin = state.user?.role === 'ADMIN';
+    const clubManager = Boolean(options.canManageClub || canManagePostClub(post));
+    const canEditPost = post.clubId ? clubManager : ownPost || isAdmin;
+    const canDirectDelete = post.clubId ? clubManager : ownPost;
     const bookmarked = isPostBookmarked(post);
 
     return `
       <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5 space-y-3.5">
         <div class="flex items-start justify-between gap-3">
-          <div class="flex items-center gap-3 min-w-0">
-            <div class="w-10 h-10 rounded-full bg-surface-2 text-slate-700 font-bold flex items-center justify-center text-sm border border-line shrink-0">
-              ${getInitials(authorName)}
-            </div>
+          <a
+            href="/profile/${escapeHtml(authorId)}"
+            data-open-profile="${escapeHtml(authorId)}"
+            class="group flex items-center gap-3 min-w-0 cursor-pointer rounded-xl -m-1 p-1 hover:bg-surface-2/70 transition-colors"
+          >
+            ${renderUserAvatar(post.author, 'card', 'group-hover:ring-2 group-hover:ring-brand-500/40 transition')}
             <div class="min-w-0">
               <div class="flex flex-wrap items-center gap-x-1.5">
-                <h2 class="text-sm font-bold text-slate-900">${escapeHtml(authorName)}</h2>
+                <h2 class="text-sm font-bold text-slate-900 group-hover:text-brand-700 group-hover:underline transition-colors">${escapeHtml(authorName)}</h2>
                 ${post.author?.isVerified ? '<i data-lucide="check-circle-2" class="w-4 h-4 text-brand-600 icon-bold"></i>' : ''}
                 <span class="text-xs text-slate-500">@${escapeHtml(post.author?.username || 'student')}</span>
               </div>
@@ -514,7 +1228,7 @@
                 ${escapeHtml(post.author?.departmentName || 'Almaarefa University')} · ${formatShortDate(post.createdAt)}
               </p>
             </div>
-          </div>
+          </a>
           <span class="text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0 ${meta.cls}">
             ${meta.label}
           </span>
@@ -525,25 +1239,7 @@
         ${
           post.attachments?.length
             ? `<ul class="space-y-2 pt-1">
-                ${post.attachments
-                  .map(
-                    (att) => `
-                  <li class="flex items-center justify-between gap-3 p-3 rounded-lg bg-surface-2 border border-line">
-                    <div class="flex items-center gap-2.5 min-w-0">
-                      <i data-lucide="file-text" class="w-5 h-5 text-brand-600 icon-semibold shrink-0"></i>
-                      <div class="min-w-0">
-                        <div class="text-xs font-semibold text-slate-900 truncate">${escapeHtml(att.name)}</div>
-                        ${att.sizeBytes ? `<div class="text-[11px] text-slate-500">${(att.sizeBytes / 1024).toFixed(0)} KB</div>` : ''}
-                      </div>
-                    </div>
-                    <a href="${escapeHtml(att.url)}" target="_blank" rel="noopener noreferrer" class="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-700 hover:bg-brand-50 px-3 min-h-9 rounded-md transition-colors cursor-pointer">
-                      <i data-lucide="download" class="w-4 h-4"></i>
-                      <span>Open</span>
-                    </a>
-                  </li>
-                `
-                  )
-                  .join('')}
+                ${post.attachments.map((att) => renderAttachmentCard(att)).join('')}
               </ul>`
             : ''
         }
@@ -573,7 +1269,15 @@
           </div>
           <div class="flex items-center gap-1.5">
             ${
-              ownPost
+              canEditPost
+                ? `<button type="button" data-ask-edit-post="${post.postId}" class="inline-flex items-center gap-1.5 font-medium px-2.5 min-h-9 rounded-lg transition-colors cursor-pointer text-slate-500 hover:text-brand-700 hover:bg-brand-50">
+                    <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                    <span>Edit</span>
+                  </button>`
+                : ''
+            }
+            ${
+              canDirectDelete
                 ? `<button type="button" data-ask-delete-own-post="${post.postId}" class="inline-flex items-center gap-1.5 font-medium px-2.5 min-h-9 rounded-lg transition-colors cursor-pointer text-slate-500 hover:text-red-700 hover:bg-red-50">
                     <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                     <span>Delete</span>
@@ -653,70 +1357,60 @@
         <div class="lg:col-span-8 space-y-5">
           <!-- Post Composer -->
           <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-4 sm:p-5">
-            ${
-              user.isVerified
-                ? `
-              <form id="post-composer-form">
-                <div class="flex items-start gap-3">
-                  <div class="w-10 h-10 rounded-full bg-brand-100 text-brand-700 font-bold flex items-center justify-center text-sm border border-line shrink-0">
-                    ${getInitials(fullName)}
-                  </div>
-                  <div class="flex-1 min-w-0">
-                    <label for="post-composer-input" class="sr-only">Write a post</label>
-                    <textarea
-                      id="post-composer-input"
-                      rows="3"
-                      maxlength="2000"
-                      placeholder="Ask a course question or share an update, ${escapeHtml(firstName)}…"
-                      class="w-full text-sm bg-surface-2 border border-line rounded-lg p-3 focus:bg-surface-1 focus:border-brand-500 focus:outline-none resize-y transition-colors"
-                    >${escapeHtml(state.newPostContent)}</textarea>
-                    ${
-                      state.postAttachmentFile
-                        ? `<div class="mt-2 inline-flex items-center gap-2 text-xs bg-surface-2 border border-line px-2.5 py-1 rounded-lg">
-                            <i data-lucide="file-text" class="w-3.5 h-3.5 text-brand-600"></i>
-                            <span class="truncate max-w-xs">${escapeHtml(state.postAttachmentFile.name)}</span>
-                            <button type="button" id="clear-post-attachment" class="text-slate-500 hover:text-red-600 cursor-pointer" aria-label="Remove attachment">
-                              <i data-lucide="x" class="w-3.5 h-3.5"></i>
-                            </button>
-                          </div>`
-                        : ''
-                    }
-                    <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
-                      <div class="flex flex-wrap items-center gap-2">
-                        <label for="post-type-select" class="sr-only">Post category</label>
-                        <select id="post-type-select" class="text-xs bg-surface-2 border border-line rounded-lg px-2.5 min-h-9 font-medium text-slate-700 cursor-pointer">
-                          <option value="ACADEMIC" ${state.newPostType === 'ACADEMIC' ? 'selected' : ''}>Academic / Course Q&amp;A</option>
-                          <option value="GENERAL" ${state.newPostType === 'GENERAL' ? 'selected' : ''}>General Campus Discussion</option>
-                        </select>
-                        <label for="post-attachment-input" class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-brand-700 px-2.5 min-h-9 rounded-lg hover:bg-surface-2 transition-colors cursor-pointer">
-                          <i data-lucide="paperclip" class="w-3.5 h-3.5"></i>
-                          <span>Attach file</span>
-                          <input id="post-attachment-input" type="file" accept=".jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.ppt,.pptx,.txt" class="sr-only" />
-                        </label>
-                      </div>
-                      <button type="submit" ${state.isPublishingPost ? 'disabled' : ''} class="inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-60 disabled:cursor-not-allowed text-inverse text-sm font-semibold px-4 min-h-10 rounded-lg transition-colors shadow-sm cursor-pointer">
-                        <i data-lucide="send" class="w-4 h-4"></i>
-                        <span>${state.isPublishingPost ? 'Publishing…' : 'Publish'}</span>
-                      </button>
+            <form id="post-composer-form">
+              <div class="flex items-start gap-3">
+                ${renderUserAvatar(user, 'card')}
+                <div class="flex-1 min-w-0">
+                  <label for="post-composer-input" class="sr-only">Write a post</label>
+                  <textarea
+                    id="post-composer-input"
+                    rows="3"
+                    maxlength="2000"
+                    placeholder="Ask a course question or share an update, ${escapeHtml(firstName)}…"
+                    class="w-full text-sm bg-surface-2 border border-line rounded-lg p-3 focus:bg-surface-1 focus:border-brand-500 focus:outline-none resize-y transition-colors"
+                  >${escapeHtml(state.newPostContent)}</textarea>
+                  ${
+                    state.postAttachmentFile
+                      ? `<div class="mt-2 inline-flex items-center gap-2 text-xs bg-surface-2 border border-line px-2.5 py-1 rounded-lg">
+                          <i data-lucide="file-text" class="w-3.5 h-3.5 text-brand-600"></i>
+                          <span class="truncate max-w-xs">${escapeHtml(state.postAttachmentFile.name)}</span>
+                          <button type="button" id="clear-post-attachment" class="text-slate-500 hover:text-red-600 cursor-pointer" aria-label="Remove attachment">
+                            <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                          </button>
+                        </div>`
+                      : ''
+                  }
+                  <div class="mt-2 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <label for="post-type-select" class="sr-only">Post category</label>
+                      <select id="post-type-select" class="text-xs bg-surface-2 border border-line rounded-lg px-2.5 min-h-9 font-medium text-slate-700 cursor-pointer">
+                        <option value="ACADEMIC" ${state.newPostType === 'ACADEMIC' ? 'selected' : ''}>Academic / Course Q&amp;A</option>
+                        <option value="GENERAL" ${state.newPostType === 'GENERAL' ? 'selected' : ''}>General Campus Discussion</option>
+                      </select>
+                      <label for="post-attachment-input" class="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 hover:text-brand-700 px-2.5 min-h-9 rounded-lg hover:bg-surface-2 transition-colors cursor-pointer">
+                        <i data-lucide="paperclip" class="w-3.5 h-3.5"></i>
+                        <span>Attach file</span>
+                        <input id="post-attachment-input" type="file" accept="${ACCEPTED_POST_FILE_ATTR}" class="sr-only" />
+                      </label>
                     </div>
+                    <button type="submit" ${state.isPublishingPost ? 'disabled' : ''} class="inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-60 disabled:cursor-not-allowed text-inverse text-sm font-semibold px-4 min-h-10 rounded-lg transition-colors shadow-sm cursor-pointer">
+                      <i data-lucide="send" class="w-4 h-4"></i>
+                      <span>${state.isPublishingPost ? 'Publishing…' : 'Publish'}</span>
+                    </button>
                   </div>
                 </div>
-              </form>
-            `
-                : `
-              <div class="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-4">
-                <i data-lucide="shield-check" class="w-8 h-8 text-amber-600 icon-semibold shrink-0"></i>
-                <div class="flex-1">
-                  <p class="text-sm font-semibold text-slate-900">Verify your Student ID to start posting</p>
-                  <p class="text-xs text-slate-600 mt-0.5">You can read every feed now. Posting unlocks once Student Affairs confirms your ID.</p>
-                </div>
-                <button type="button" data-nav-section="profile" class="bg-brand-700 hover:bg-brand-800 text-inverse text-sm font-semibold px-4 min-h-11 rounded-lg transition-colors shrink-0 cursor-pointer">
-                  Verify Student ID
-                </button>
               </div>
-            `
-            }
+            </form>
           </div>
+
+          ${
+            state.searchQuery
+              ? `<div class="bg-surface-1 rounded-xl border border-line px-4 py-2.5 flex items-center justify-between gap-2 text-xs">
+                  <span>Showing posts matching <strong class="text-slate-900">“${escapeHtml(state.searchQuery)}”</strong></span>
+                  <button type="button" id="clear-post-search-btn" class="font-semibold text-brand-700 hover:underline cursor-pointer">Clear search</button>
+                </div>`
+              : ''
+          }
 
           <!-- Feed Filter Tabs -->
           <div class="scroll-fade-x flex items-center gap-1 overflow-x-auto bg-surface-1 rounded-xl p-1.5 border border-line shadow-sm">
@@ -773,22 +1467,28 @@
                       .slice(0, 4)
                       .map(
                         (g) => `
-                      <li class="p-3 rounded-lg bg-surface-2 border border-line flex items-center justify-between gap-2">
-                        <div class="min-w-0">
-                          <span class="text-[11px] font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded">${escapeHtml(g.courseCode || '')}</span>
-                          <h3 class="text-xs font-semibold text-slate-900 mt-1 truncate">${escapeHtml(g.courseName || g.title)}</h3>
-                          <p class="text-[11px] text-slate-500">${escapeHtml(g.semester || '')} · ${pluralize(g.membersCount || 0, 'student')}</p>
+                      <li class="p-3 rounded-lg bg-surface-2 border border-line space-y-2">
+                        <div class="flex items-start justify-between gap-2">
+                          <button type="button" data-open-course="${g.groupId}" data-course-subtab="posts" class="min-w-0 text-start group cursor-pointer">
+                            <span class="text-[11px] font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded">${escapeHtml(g.courseCode || '')}</span>
+                            <h3 class="text-xs font-semibold text-slate-900 group-hover:text-brand-700 group-hover:underline mt-1 truncate">${escapeHtml(g.courseName || g.title)}</h3>
+                            <p class="text-[11px] text-slate-500">${escapeHtml(g.semester || '')} · ${pluralize(g.membersCount || 0, 'student')}</p>
+                          </button>
+                          <button type="button" data-open-course="${g.groupId}" data-course-subtab="files" title="Open Course Files" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-md border border-line bg-surface-1 hover:bg-brand-50 text-slate-700 hover:text-brand-700 cursor-pointer shrink-0">
+                            <i data-lucide="folder-open" class="w-3 h-3"></i>
+                            <span>Files (${g.filesCount || 0})</span>
+                          </button>
                         </div>
-                        <div class="flex items-center gap-1.5 shrink-0">
+                        <div class="flex items-center justify-end gap-1.5">
                           ${
                             g.isMember
-                              ? `<button type="button" data-open-chat="course" data-room-id="${g.groupId}" title="Open course chat" class="inline-flex items-center justify-center gap-1 font-semibold rounded-md border border-line bg-surface-1 hover:bg-brand-50 text-brand-700 text-xs px-2.5 min-h-9 cursor-pointer">
+                              ? `<button type="button" data-open-chat="course" data-room-id="${g.groupId}" title="Open course chat" class="inline-flex items-center justify-center gap-1 font-semibold rounded-md border border-line bg-surface-1 hover:bg-brand-50 text-brand-700 text-xs px-2.5 min-h-8 cursor-pointer">
                                   <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
                                   <span>Chat</span>
                                 </button>`
                               : ''
                           }
-                          <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-md border text-xs px-3 min-h-9 shrink-0 cursor-pointer disabled:opacity-60 ${
+                          <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-md border text-xs px-3 min-h-8 shrink-0 cursor-pointer disabled:opacity-60 ${
                             g.isMember
                               ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
@@ -832,13 +1532,14 @@
                           <span>${escapeHtml(ev.location)}</span>
                         </div>
                         <div class="pt-1.5 flex items-center justify-between gap-2">
-                          <span class="text-[11px] text-slate-500">${pluralize(ev.rsvpCount || 0, 'student')} going</span>
-                          <button type="button" data-toggle-event="${ev.eventId}" ${state.busyIds.has(`event-${ev.eventId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-md border text-xs px-3 min-h-9 shrink-0 cursor-pointer disabled:opacity-60 ${
-                            ev.hasRsvp
+                          <span class="text-[11px] text-slate-500">${pluralize(ev.goingCount || 0, 'student')} going</span>
+                          <button type="button" data-toggle-event="${ev.eventId}" aria-pressed="${Boolean(ev.isGoing)}" ${state.busyIds.has(`event-${ev.eventId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-md border text-xs px-3 min-h-9 shrink-0 cursor-pointer disabled:opacity-60 ${
+                            ev.isGoing
                               ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                               : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
                           }">
-                            ${ev.hasRsvp ? 'Going' : 'RSVP'}
+                            ${ev.isGoing ? '<i data-lucide="check" class="w-3.5 h-3.5"></i>' : ''}
+                            <span>Going</span>
                           </button>
                         </div>
                       </li>
@@ -853,12 +1554,243 @@
     `;
   }
 
+  function renderFilesBrowser({
+    files,
+    loading,
+    error,
+    searchValue,
+    typeValue,
+    searchInputId,
+    typeAttrName,
+    sourceValue = 'all',
+    sourceAttrName = null,
+    canViewPrivateFiles = false,
+    isClubBrowser = false,
+    emptyActionAttr,
+    emptyHint,
+  }) {
+    const typePills = [
+      { id: 'all', label: 'All Types' },
+      { id: 'pdf', label: 'PDFs' },
+      { id: 'document', label: 'Documents' },
+      { id: 'image', label: 'Images' },
+    ];
+    const sourcePills = [
+      { id: 'all', label: 'All Sources' },
+      { id: 'post', label: 'Public Posts' },
+      { id: 'chat', label: 'Private Chat' },
+    ];
+
+    return `
+      <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div class="relative flex-1 max-w-sm">
+            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+            <input
+              id="${searchInputId}"
+              type="search"
+              value="${escapeHtml(searchValue)}"
+              placeholder="Search PDFs, slides, or uploader…"
+              class="w-full ps-9 pe-3 py-2 text-xs bg-surface-2 border border-line rounded-lg focus:bg-surface-1 focus:border-brand-500 outline-none"
+            />
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            ${typePills
+              .map(
+                (t) => `
+              <button
+                type="button"
+                ${typeAttrName}="${t.id}"
+                class="px-3 min-h-8 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                  typeValue === t.id
+                    ? 'bg-brand-700 text-inverse'
+                    : 'bg-surface-2 text-slate-600 hover:text-slate-900 border border-line'
+                }"
+              >
+                ${t.label}
+              </button>
+            `
+              )
+              .join('')}
+          </div>
+        </div>
+
+        ${
+          isClubBrowser && sourceAttrName && canViewPrivateFiles
+            ? `<div class="flex flex-wrap items-center gap-1.5 pt-1 border-t border-line/70">
+                <span class="text-[11px] font-semibold text-slate-500 me-1">Source:</span>
+                ${sourcePills
+                  .map(
+                    (s) => `
+                  <button
+                    type="button"
+                    ${sourceAttrName}="${s.id}"
+                    class="px-2.5 min-h-7 rounded-md text-[11px] font-semibold transition-colors cursor-pointer ${
+                      sourceValue === s.id
+                        ? 'bg-slate-800 text-white'
+                        : 'bg-surface-2 text-slate-600 hover:text-slate-900 border border-line'
+                    }"
+                  >
+                    ${s.label}
+                  </button>
+                `
+                  )
+                  .join('')}
+              </div>`
+            : isClubBrowser && !canViewPrivateFiles
+            ? `<div class="flex items-center gap-2 text-[11px] text-slate-600 bg-surface-2 border border-line rounded-lg px-3 py-2">
+                <i data-lucide="lock" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+                <span>Showing files attached to public club posts. Join this club to access private club chat files.</span>
+              </div>`
+            : ''
+        }
+
+        ${
+          loading
+            ? `<div class="py-10 text-center text-xs text-slate-500">Loading files…</div>`
+            : error
+            ? `<div class="py-8 text-center text-xs text-red-700">${escapeHtml(error)}</div>`
+            : files.length === 0
+            ? `<div class="py-10 border border-dashed border-line rounded-xl text-center space-y-2">
+                <i data-lucide="folder-open" class="w-8 h-8 text-slate-400 mx-auto"></i>
+                <p class="text-sm font-semibold text-slate-900">No files found</p>
+                <p class="text-xs text-slate-600">${escapeHtml(emptyHint)}</p>
+                <button type="button" ${emptyActionAttr} class="mt-1 inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 text-inverse text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer">
+                  Go to Posts
+                </button>
+              </div>`
+            : `<ul class="divide-y divide-line border border-line rounded-xl overflow-hidden">
+                ${files
+                  .map((f) => {
+                    const meta = getFileMeta(f.fileName, f.mimeType, f.attachmentType);
+                    const sizeText = formatFileSize(f.sizeBytes);
+                    const targetUrl = f.downloadUrl || f.fileUrl;
+                    const isPrivate = isProtectedFileUrl(targetUrl, f.visibility) || f.source === 'CHAT';
+                    const sourceBadge =
+                      f.source === 'CHAT'
+                        ? `<span class="inline-flex items-center gap-1 text-[10px] font-bold px-1.5 py-0.5 rounded border bg-amber-50 text-amber-800 border-amber-200 shrink-0"><i data-lucide="lock" class="w-2.5 h-2.5"></i>Private Chat</span>`
+                        : f.source === 'POST'
+                        ? `<span class="text-[10px] font-semibold px-1.5 py-0.5 rounded border bg-surface-2 text-slate-600 border-line shrink-0">Public Post</span>`
+                        : '';
+                    return `
+                      <li class="p-3.5 bg-surface-1 hover:bg-surface-2/60 transition-colors flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div class="flex items-start gap-3 min-w-0">
+                          <div class="w-10 h-10 rounded-lg border flex items-center justify-center shrink-0 ${meta.badgeCls}">
+                            <i data-lucide="${meta.icon}" class="w-5 h-5"></i>
+                          </div>
+                          <div class="min-w-0">
+                            <div class="flex flex-wrap items-center gap-1.5">
+                              <span class="text-sm font-semibold text-slate-900 truncate">${escapeHtml(f.fileName)}</span>
+                              <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${meta.badgeCls} shrink-0">${meta.label}</span>
+                              ${sourceBadge}
+                            </div>
+                            <div class="flex flex-wrap items-center gap-2 text-xs text-slate-500 mt-1">
+                              <a href="/profile/${escapeHtml(f.uploader?.userId || '')}" data-open-profile="${escapeHtml(f.uploader?.userId || '')}" class="group inline-flex items-center gap-1.5 cursor-pointer">
+                                ${renderUserAvatar(f.uploader, 'xs')}
+                                <span class="font-semibold text-slate-700 group-hover:text-brand-700 group-hover:underline">${escapeHtml(f.uploader?.fullName || 'Student')}</span>
+                              </a>
+                              <span>· ${formatShortDate(f.uploadedAt)}</span>
+                              ${sizeText ? `<span>· ${sizeText}</span>` : ''}
+                            </div>
+                          </div>
+                        </div>
+                        <div class="flex items-center gap-2 shrink-0">
+                          ${
+                            meta.isPdf || meta.isImage
+                              ? `<button
+                                  type="button"
+                                  data-preview-file
+                                  data-file-name="${escapeHtml(f.fileName)}"
+                                  data-file-url="${escapeHtml(targetUrl)}"
+                                  data-file-mime="${escapeHtml(f.mimeType || '')}"
+                                  data-file-type="${escapeHtml(f.attachmentType || '')}"
+                                  data-file-visibility="${escapeHtml(f.visibility || (isPrivate ? 'CLUB_PRIVATE' : 'PUBLIC'))}"
+                                  class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-brand-700 bg-surface-2 hover:bg-surface-1 border border-line px-3 min-h-9 rounded-lg cursor-pointer"
+                                >
+                                  <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+                                  <span>Preview</span>
+                                </button>`
+                              : ''
+                          }
+                          ${
+                            isPrivate
+                              ? `<button
+                                  type="button"
+                                  data-download-file
+                                  data-file-name="${escapeHtml(f.fileName)}"
+                                  data-file-url="${escapeHtml(targetUrl)}"
+                                  data-file-visibility="CLUB_PRIVATE"
+                                  class="inline-flex items-center gap-1.5 text-xs font-semibold bg-brand-700 hover:bg-brand-800 text-inverse px-3 min-h-9 rounded-lg cursor-pointer"
+                                >
+                                  <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                                  <span>Download</span>
+                                </button>`
+                              : `<a
+                                  href="${escapeHtml(targetUrl)}"
+                                  download="${escapeHtml(f.fileName)}"
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  class="inline-flex items-center gap-1.5 text-xs font-semibold bg-brand-700 hover:bg-brand-800 text-inverse px-3 min-h-9 rounded-lg cursor-pointer"
+                                >
+                                  <i data-lucide="download" class="w-3.5 h-3.5"></i>
+                                  <span>Download</span>
+                                </a>`
+                          }
+                        </div>
+                      </li>
+                    `;
+                  })
+                  .join('')}
+              </ul>`
+        }
+      </div>
+    `;
+  }
+
+  function renderMembersList(members, loading) {
+    if (loading) {
+      return `<div class="bg-surface-1 rounded-2xl border border-line p-8 text-center text-xs text-slate-500">Loading members…</div>`;
+    }
+    if (!members.length) {
+      return `<div class="bg-surface-1 rounded-2xl border border-dashed border-line p-10 text-center text-sm text-slate-600">No active members yet.</div>`;
+    }
+    return `
+      <ul class="bg-surface-1 rounded-2xl border border-line shadow-sm divide-y divide-line overflow-hidden">
+        ${members
+          .map(
+            (m) => `
+          <li class="p-4 flex items-center justify-between gap-3 hover:bg-surface-2/50 transition-colors">
+            <a href="/profile/${escapeHtml(m.userId)}" data-open-profile="${escapeHtml(m.userId)}" class="group flex items-center gap-3 min-w-0 cursor-pointer">
+              ${renderUserAvatar(m, 'card', 'group-hover:ring-2 group-hover:ring-brand-500/40 transition')}
+              <div class="min-w-0">
+                <div class="flex items-center gap-1.5">
+                  <span class="text-sm font-bold text-slate-900 group-hover:text-brand-700 group-hover:underline truncate">${escapeHtml(m.fullName)}</span>
+                  ${m.isVerified ? '<i data-lucide="check-circle-2" class="w-3.5 h-3.5 text-brand-600 shrink-0"></i>' : ''}
+                </div>
+                <p class="text-xs text-slate-500 truncate">@${escapeHtml(m.username)} · Joined ${formatShortDate(m.joinedAt)}</p>
+              </div>
+            </a>
+            <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full border shrink-0 ${
+              ['PRESIDENT', 'LEADER', 'OFFICER', 'ADMIN'].includes(String(m.memberRole || '').toUpperCase())
+                ? 'bg-brand-50 text-brand-700 border-brand-200'
+                : 'bg-surface-2 text-slate-600 border-line'
+            }">
+              ${escapeHtml(m.memberRole || 'MEMBER')}
+            </span>
+          </li>
+        `
+          )
+          .join('')}
+      </ul>
+    `;
+  }
+
   function renderCoursesSection() {
     return `
       <div class="space-y-5">
         <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6">
           <h1 class="text-xl font-bold text-slate-900">Official Course Communities</h1>
-          <p class="text-sm text-slate-600 mt-1">Class groups linked to the Almaarefa University academic catalog.</p>
+          <p class="text-sm text-slate-600 mt-1">Open any course group to share lecture PDFs, browse study files, or chat with peers.</p>
         </div>
         ${
           state.classGroups.length === 0
@@ -873,29 +1805,35 @@
                         <span class="text-xs font-bold px-2.5 py-1 rounded-md bg-brand-50 text-brand-700">${escapeHtml(g.courseCode || '')}</span>
                         <span class="text-xs text-slate-500">${escapeHtml(g.semester || '')}</span>
                       </div>
-                      <h2 class="text-base font-bold text-slate-900 mt-2">${escapeHtml(g.title)}</h2>
+                      <button type="button" data-open-course="${g.groupId}" data-course-subtab="posts" class="text-start group cursor-pointer mt-2 block">
+                        <h2 class="text-base font-bold text-slate-900 group-hover:text-brand-700 group-hover:underline">${escapeHtml(g.title)}</h2>
+                      </button>
                       <p class="text-sm text-slate-600 mt-1">${escapeHtml(g.description || '')}</p>
                     </div>
                     <div class="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-2">
-                      <span class="text-xs text-slate-600"><strong class="text-slate-900">${g.membersCount || 0}</strong> verified students enrolled</span>
-                      <div class="flex items-center gap-2">
+                      <span class="text-xs text-slate-600"><strong class="text-slate-900">${g.membersCount || 0}</strong> students · <strong class="text-slate-900">${g.filesCount || 0}</strong> files</span>
+                      <div class="flex flex-wrap items-center gap-2">
+                        <button type="button" data-open-course="${g.groupId}" data-course-subtab="files" class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border border-line bg-surface-2 hover:bg-brand-50 text-slate-700 hover:text-brand-700 text-xs px-3 min-h-10 cursor-pointer">
+                          <i data-lucide="folder-open" class="w-4 h-4"></i>
+                          <span>Files (${g.filesCount || 0})</span>
+                        </button>
+                        <button type="button" data-open-course="${g.groupId}" data-course-subtab="posts" class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border border-line bg-surface-1 hover:bg-surface-2 text-slate-800 text-xs px-3 min-h-10 cursor-pointer">
+                          <span>Open Group</span>
+                        </button>
                         ${
                           g.isMember
-                            ? `<button type="button" data-open-chat="course" data-room-id="${g.groupId}" class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 text-sm px-3.5 min-h-11 cursor-pointer">
+                            ? `<button type="button" data-open-chat="course" data-room-id="${g.groupId}" class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs px-3 min-h-10 cursor-pointer">
                                 <i data-lucide="message-circle" class="w-4 h-4"></i>
-                                <span>Open Chat</span>
+                                <span>Chat</span>
                               </button>`
-                            : `<span class="text-xs text-slate-500 inline-flex items-center gap-1 px-2" title="Join this course group to unlock chat">
-                                <i data-lucide="lock" class="w-3.5 h-3.5"></i>
-                                <span>Enroll for chat</span>
-                              </span>`
+                            : ''
                         }
-                        <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-sm px-4 min-h-11 cursor-pointer disabled:opacity-60 ${
+                        <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-xs px-3.5 min-h-10 cursor-pointer disabled:opacity-60 ${
                           g.isMember
                             ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                             : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
                         }">
-                          ${g.isMember ? 'Joined' : 'Join class group'}
+                          ${g.isMember ? 'Joined' : 'Join'}
                         </button>
                       </div>
                     </div>
@@ -904,6 +1842,207 @@
                   )
                   .join('')}
               </ul>`
+        }
+      </div>
+    `;
+  }
+
+  function renderCourseDetailSection() {
+    const cd = state.courseDetail;
+    const g =
+      cd.group || state.classGroups.find((item) => item.groupId === cd.groupId);
+
+    if (!g) {
+      return `
+        <div class="bg-surface-1 rounded-2xl border border-line p-8 text-center space-y-3">
+          <p class="text-sm font-semibold text-slate-900">Loading course group…</p>
+        </div>
+      `;
+    }
+
+    const canPost = Boolean(g.isMember || state.user?.role === 'ADMIN');
+    const filesCount = g.filesCount ?? cd.files.length;
+
+    return `
+      <div class="space-y-5">
+        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5 sm:p-6 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <button type="button" data-nav-section="courses" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-brand-700 bg-surface-2 hover:bg-brand-50 border border-line px-3 min-h-9 rounded-lg cursor-pointer">
+              <i data-lucide="arrow-left" class="w-4 h-4"></i>
+              <span>All Course Groups</span>
+            </button>
+            <div class="flex items-center gap-2">
+              ${
+                g.isMember
+                  ? `<button type="button" data-open-chat="course" data-room-id="${g.groupId}" class="inline-flex items-center gap-1.5 font-semibold rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs px-3.5 min-h-9 cursor-pointer">
+                      <i data-lucide="message-circle" class="w-4 h-4"></i>
+                      <span>Course Chat</span>
+                    </button>`
+                  : ''
+              }
+              <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-xs px-4 min-h-9 cursor-pointer disabled:opacity-60 ${
+                g.isMember
+                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
+              }">
+                ${g.isMember ? 'Joined' : 'Join Course Group'}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold px-2.5 py-0.5 rounded-md bg-brand-50 text-brand-700">${escapeHtml(g.courseCode || '')}</span>
+              <span class="text-xs text-slate-500">${escapeHtml(g.semester || '')}</span>
+              <span class="text-xs text-slate-500">· ${pluralize(g.membersCount || 0, 'member')}</span>
+            </div>
+            <h1 class="text-xl font-bold text-slate-900 mt-2">${escapeHtml(g.title)}</h1>
+            ${g.description ? `<p class="text-sm text-slate-600 mt-1">${escapeHtml(g.description)}</p>` : ''}
+          </div>
+
+          <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-line">
+            <button
+              type="button"
+              data-course-tab="posts"
+              class="inline-flex items-center gap-2 px-4 min-h-10 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                cd.subtab === 'posts'
+                  ? 'bg-brand-700 text-inverse shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-surface-2'
+              }"
+            >
+              <i data-lucide="message-square" class="w-4 h-4"></i>
+              <span>Posts &amp; Discussions</span>
+            </button>
+            <button
+              type="button"
+              data-course-tab="files"
+              class="inline-flex items-center gap-2 px-4 min-h-10 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                cd.subtab === 'files'
+                  ? 'bg-brand-700 text-inverse shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-surface-2'
+              }"
+            >
+              <i data-lucide="folder-open" class="w-4 h-4"></i>
+              <span>Files (${filesCount})</span>
+            </button>
+            <button
+              type="button"
+              data-course-tab="members"
+              class="inline-flex items-center gap-2 px-4 min-h-10 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                cd.subtab === 'members'
+                  ? 'bg-brand-700 text-inverse shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-surface-2'
+              }"
+            >
+              <i data-lucide="users" class="w-4 h-4"></i>
+              <span>Members (${g.membersCount || cd.members.length})</span>
+            </button>
+          </div>
+        </div>
+
+        ${
+          cd.subtab === 'files'
+            ? renderFilesBrowser({
+                files: cd.files,
+                loading: cd.filesLoading,
+                error: cd.filesError,
+                searchValue: cd.filesSearch,
+                typeValue: cd.filesType,
+                searchInputId: 'course-files-search',
+                typeAttrName: 'data-course-file-type',
+                emptyActionAttr: 'data-course-tab="posts"',
+                emptyHint:
+                  'PDFs, slides, and images attached to posts in this course group automatically appear here.',
+              })
+            : cd.subtab === 'members'
+            ? renderMembersList(cd.members, cd.membersLoading)
+            : renderCoursePostsTab(g, canPost)
+        }
+      </div>
+    `;
+  }
+
+  function renderCoursePostsTab(group, canPost) {
+    const cd = state.courseDetail;
+    return `
+      <div class="space-y-5">
+        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5">
+          ${
+            canPost
+              ? `<form id="course-post-composer-form" class="space-y-3">
+                  <div class="flex items-start gap-3">
+                    ${renderUserAvatar(state.user, 'card')}
+                    <div class="flex-1 min-w-0 space-y-2.5">
+                      <label for="course-post-input" class="sr-only">Share study notes or ask a question</label>
+                      <textarea
+                        id="course-post-input"
+                        rows="3"
+                        maxlength="5000"
+                        placeholder="Share lecture PDFs, slides, summaries, or ask a question in ${escapeHtml(group.courseCode || group.title)}…"
+                        class="w-full text-sm bg-surface-2 border border-line rounded-lg p-3 focus:bg-surface-1 focus:border-brand-500 outline-none resize-y"
+                      >${escapeHtml(cd.newPostContent)}</textarea>
+
+                      ${
+                        cd.newPostFiles.length
+                          ? `<ul class="flex flex-wrap gap-2">
+                              ${cd.newPostFiles
+                                .map(
+                                  (f, idx) => `
+                                <li class="inline-flex items-center gap-2 text-xs bg-surface-2 border border-line px-2.5 py-1.5 rounded-lg">
+                                  <i data-lucide="file-text" class="w-3.5 h-3.5 text-brand-600 shrink-0"></i>
+                                  <span class="truncate max-w-[200px] font-medium">${escapeHtml(f.name)}</span>
+                                  <span class="text-[11px] text-slate-500">${formatFileSize(f.size)}</span>
+                                  <button type="button" data-remove-course-file="${idx}" class="text-slate-500 hover:text-red-600 cursor-pointer" aria-label="Remove file">
+                                    <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                                  </button>
+                                </li>
+                              `
+                                )
+                                .join('')}
+                            </ul>`
+                          : ''
+                      }
+
+                      <div class="flex flex-wrap items-center justify-between gap-2">
+                        <label for="course-post-files-input" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-brand-700 bg-surface-2 hover:bg-brand-50 border border-line px-3 min-h-9 rounded-lg transition-colors cursor-pointer">
+                          <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                          <span>Upload PDF / Study Files</span>
+                          <input id="course-post-files-input" type="file" multiple accept="${ACCEPTED_POST_FILE_ATTR}" class="sr-only" />
+                        </label>
+                        <button type="submit" ${cd.isPublishing ? 'disabled' : ''} class="inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-inverse text-sm font-semibold px-4 min-h-10 rounded-lg cursor-pointer">
+                          <i data-lucide="send" class="w-4 h-4"></i>
+                          <span>${cd.isPublishing ? 'Uploading & Posting…' : 'Post to Group'}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </form>`
+              : `<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div>
+                    <p class="text-sm font-semibold text-slate-900">Join this course group to post &amp; upload materials</p>
+                    <p class="text-xs text-slate-600 mt-0.5">You can browse existing discussions and download shared files under the Files tab.</p>
+                  </div>
+                  <button type="button" data-toggle-group="${group.groupId}" class="bg-brand-700 hover:bg-brand-800 text-inverse text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer shrink-0">
+                    Join Course Group
+                  </button>
+                </div>`
+          }
+        </div>
+
+        ${
+          cd.postsLoading
+            ? `<div class="bg-surface-1 rounded-2xl border border-line p-8 text-center text-xs text-slate-500">Loading course group posts…</div>`
+            : cd.postsError
+            ? `<div class="bg-surface-1 rounded-2xl border border-red-200 p-6 text-center text-xs text-red-700">${escapeHtml(cd.postsError)}</div>`
+            : cd.posts.length === 0
+            ? `<div class="bg-surface-1 rounded-2xl border border-dashed border-line p-10 text-center space-y-2">
+                <i data-lucide="book-open" class="w-8 h-8 text-slate-400 mx-auto"></i>
+                <p class="text-sm font-semibold text-slate-900">No posts in this course group yet</p>
+                <p class="text-xs text-slate-600">Share lecture notes, PDFs, or questions with your classmates above.</p>
+              </div>`
+            : `<div class="space-y-4">
+                ${cd.posts.map((p) => renderPostCard(p)).join('')}
+              </div>`
         }
       </div>
     `;
@@ -935,7 +2074,7 @@
         <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
             <h1 class="text-xl font-bold text-slate-900">Recognized Student Clubs</h1>
-            <p class="text-sm text-slate-600 mt-1">Join official clubs, participate in committees, or propose a new student organization.</p>
+            <p class="text-sm text-slate-600 mt-1">Open any club page to read announcements, browse shared PDFs, view events, or join.</p>
           </div>
           <button type="button" id="toggle-club-proposal-btn" class="inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 text-inverse text-sm font-semibold px-4 min-h-11 rounded-lg cursor-pointer shrink-0">
             <i data-lucide="${state.showClubProposalForm ? 'x' : 'plus'}" class="w-4 h-4"></i>
@@ -985,25 +2124,40 @@
                     return `
                     <li class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5 flex flex-col justify-between gap-4">
                       <div>
-                        <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-surface-2 border border-line text-slate-700">${escapeHtml(c.category || 'Campus')}</span>
-                        <h2 class="text-base font-bold text-slate-900 mt-2">${escapeHtml(c.name)}</h2>
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-surface-2 border border-line text-slate-700">${escapeHtml(c.category || 'Campus')}</span>
+                          ${
+                            c.canManage
+                              ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200">Club Admin</span>`
+                              : ''
+                          }
+                        </div>
+                        <a href="/clubs/${escapeHtml(c.clubId)}" data-open-club="${escapeHtml(c.clubId)}" data-club-subtab="posts" class="group block mt-2 cursor-pointer">
+                          <h2 class="text-base font-bold text-slate-900 group-hover:text-brand-700 group-hover:underline">${escapeHtml(c.name)}</h2>
+                        </a>
                         <p class="text-sm text-slate-600 mt-1">${escapeHtml(c.description || '')}</p>
                       </div>
-                      <div class="pt-3 border-t border-line flex flex-wrap items-center justify-between gap-2">
-                        <span class="text-xs text-slate-600">${pluralize(c.membersCount || 0, 'member')}</span>
-                        <div class="flex items-center gap-2">
+                      <div class="pt-3 border-t border-line space-y-2.5">
+                        <div class="flex items-center justify-between text-xs text-slate-600">
+                          <span><strong class="text-slate-900">${c.membersCount || 0}</strong> members · <strong class="text-slate-900">${c.filesCount || 0}</strong> files</span>
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2">
+                          <button type="button" data-open-club="${escapeHtml(c.clubId)}" data-club-subtab="posts" class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border border-line bg-surface-1 hover:bg-surface-2 text-slate-800 text-xs px-3 min-h-9 cursor-pointer">
+                            <span>Open Club</span>
+                          </button>
+                          <button type="button" data-open-club="${escapeHtml(c.clubId)}" data-club-subtab="files" class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border border-line bg-surface-2 hover:bg-brand-50 text-slate-700 hover:text-brand-700 text-xs px-2.5 min-h-9 cursor-pointer">
+                            <i data-lucide="folder-open" class="w-3.5 h-3.5"></i>
+                            <span>Files (${c.filesCount || 0})</span>
+                          </button>
                           ${
                             (c.membershipStatus || (c.isMember ? 'ACTIVE' : 'NONE')) === 'ACTIVE'
-                              ? `<button type="button" data-open-chat="club" data-room-id="${c.clubId}" class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs px-3 min-h-9 cursor-pointer">
+                              ? `<button type="button" data-open-chat="club" data-room-id="${c.clubId}" class="inline-flex items-center justify-center gap-1 font-semibold rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs px-2.5 min-h-9 cursor-pointer">
                                   <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
-                                  <span>Open Chat</span>
+                                  <span>Chat</span>
                                 </button>`
-                              : `<span class="text-[11px] text-slate-500 inline-flex items-center gap-1" title="Active club members can access club chat">
-                                  <i data-lucide="lock" class="w-3 h-3"></i>
-                                  <span>Members chat</span>
-                                </span>`
+                              : ''
                           }
-                          <button type="button" data-toggle-club="${c.clubId}" ${state.busyIds.has(`club-${c.clubId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-xs px-3 min-h-9 cursor-pointer disabled:opacity-60 ${btnMeta.cls}">
+                          <button type="button" data-toggle-club="${c.clubId}" ${state.busyIds.has(`club-${c.clubId}`) ? 'disabled' : ''} class="ms-auto inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-xs px-3 min-h-9 cursor-pointer disabled:opacity-60 ${btnMeta.cls}">
                             ${btnMeta.label}
                           </button>
                         </div>
@@ -1018,8 +2172,329 @@
     `;
   }
 
+  function renderClubDetailSection() {
+    const cd = state.clubDetail;
+    const club = cd.club || state.clubs.find((item) => item.clubId === cd.clubId);
+
+    if (!club) {
+      return `
+        <div class="bg-surface-1 rounded-2xl border border-line p-8 text-center space-y-3">
+          <p class="text-sm font-semibold text-slate-900">Loading student club…</p>
+        </div>
+      `;
+    }
+
+    const canManage = Boolean(club.canManage || state.user?.role === 'ADMIN');
+    const btnMeta = getClubButtonMeta(club);
+    const isActiveMember =
+      (club.membershipStatus || (club.isMember ? 'ACTIVE' : 'NONE')) === 'ACTIVE';
+    const canAccessPrivate = isActiveMember || state.user?.role === 'ADMIN';
+    const filesCount = club.filesCount ?? cd.files.length;
+    const membersCount = club.membersCount ?? cd.members.length;
+
+    return `
+      <div class="space-y-5">
+        <!-- Club Header -->
+        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5 sm:p-6 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <button type="button" data-nav-section="clubs" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 hover:text-brand-700 bg-surface-2 hover:bg-brand-50 border border-line px-3 min-h-9 rounded-lg cursor-pointer">
+              <i data-lucide="arrow-left" class="w-4 h-4"></i>
+              <span>All Student Clubs</span>
+            </button>
+            <div class="flex flex-wrap items-center gap-2">
+              ${
+                canAccessPrivate
+                  ? `<button type="button" data-open-chat="club" data-room-id="${escapeHtml(club.clubId)}" class="inline-flex items-center gap-1.5 font-semibold rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs px-3.5 min-h-9 cursor-pointer">
+                      <i data-lucide="message-circle" class="w-4 h-4"></i>
+                      <span>Club Chat</span>
+                    </button>`
+                  : ''
+              }
+              <button type="button" data-toggle-club="${escapeHtml(club.clubId)}" ${state.busyIds.has(`club-${club.clubId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-xs px-4 min-h-9 cursor-pointer disabled:opacity-60 ${btnMeta.cls}">
+                ${btnMeta.label}
+              </button>
+            </div>
+          </div>
+
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-surface-2 border border-line text-slate-700">${escapeHtml(club.category || 'Campus Club')}</span>
+              ${
+                canManage
+                  ? `<span class="text-xs font-bold px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200">Club Admin Access</span>`
+                  : ''
+              }
+              <span class="text-xs text-slate-500">· ${pluralize(membersCount, 'member')}</span>
+            </div>
+            <h1 class="text-xl sm:text-2xl font-bold text-slate-900 mt-2">${escapeHtml(club.name)}</h1>
+            ${club.description ? `<p class="text-sm text-slate-600 mt-1">${escapeHtml(club.description)}</p>` : ''}
+          </div>
+
+          <!-- Club Tabs + Files Shortcut -->
+          <div class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-line">
+            <button
+              type="button"
+              data-club-tab="posts"
+              class="inline-flex items-center gap-2 px-4 min-h-10 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                cd.subtab === 'posts'
+                  ? 'bg-brand-700 text-inverse shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-surface-2'
+              }"
+            >
+              <i data-lucide="newspaper" class="w-4 h-4"></i>
+              <span>Posts &amp; Events</span>
+            </button>
+            <button
+              type="button"
+              data-club-tab="files"
+              class="inline-flex items-center gap-2 px-4 min-h-10 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                cd.subtab === 'files'
+                  ? 'bg-brand-700 text-inverse shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-surface-2'
+              }"
+            >
+              <i data-lucide="folder-open" class="w-4 h-4"></i>
+              <span>Files (${filesCount})</span>
+            </button>
+            <button
+              type="button"
+              data-club-tab="members"
+              class="inline-flex items-center gap-2 px-4 min-h-10 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                cd.subtab === 'members'
+                  ? 'bg-brand-700 text-inverse shadow-sm'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-surface-2'
+              }"
+            >
+              <i data-lucide="users" class="w-4 h-4"></i>
+              <span>Members (${membersCount})</span>
+            </button>
+          </div>
+        </div>
+
+        ${
+          cd.subtab === 'files'
+            ? renderFilesBrowser({
+                files: cd.files,
+                loading: cd.filesLoading,
+                error: cd.filesError,
+                searchValue: cd.filesSearch,
+                typeValue: cd.filesType,
+                searchInputId: 'club-files-search',
+                typeAttrName: 'data-club-file-type',
+                sourceValue: cd.filesSource,
+                sourceAttrName: canAccessPrivate ? 'data-club-file-source' : null,
+                canViewPrivateFiles: canAccessPrivate,
+                isClubBrowser: true,
+                emptyActionAttr: 'data-club-tab="posts"',
+                emptyHint: canAccessPrivate
+                  ? 'Files attached to club posts and shared in club chat appear here.'
+                  : 'PDFs, slides, and materials shared on public club posts appear here.',
+              })
+            : cd.subtab === 'members'
+            ? renderMembersList(cd.members, cd.membersLoading)
+            : renderClubPostsTab(club, canManage)
+        }
+      </div>
+    `;
+  }
+
+  function renderClubPostsTab(club, canManage) {
+    const cd = state.clubDetail;
+    const clubEvents = cd.events || [];
+
+    return `
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        <div class="lg:col-span-8 space-y-5">
+          ${
+            canManage
+              ? `<div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5">
+                  <form id="club-post-composer-form" class="space-y-3">
+                    <div class="flex items-start gap-3">
+                      ${renderUserAvatar(state.user, 'card')}
+                      <div class="flex-1 min-w-0 space-y-2.5">
+                        <div class="flex items-center justify-between gap-2">
+                          <span class="text-xs font-bold text-brand-700">Publish as Club Admin</span>
+                          <select id="club-post-type-select" class="text-xs bg-surface-2 border border-line rounded-lg px-2.5 min-h-8 font-medium text-slate-700 cursor-pointer">
+                            <option value="CLUB_EVENT" ${cd.newPostType === 'CLUB_EVENT' ? 'selected' : ''}>Club Activity / Announcement</option>
+                            <option value="GENERAL" ${cd.newPostType === 'GENERAL' ? 'selected' : ''}>General Club Update</option>
+                          </select>
+                        </div>
+                        <label for="club-post-input" class="sr-only">Write a club post</label>
+                        <textarea
+                          id="club-post-input"
+                          rows="3"
+                          maxlength="5000"
+                          placeholder="Share announcements, workshop slides, or PDFs with ${escapeHtml(club.name)}…"
+                          class="w-full text-sm bg-surface-2 border border-line rounded-lg p-3 focus:bg-surface-1 focus:border-brand-500 outline-none resize-y"
+                        >${escapeHtml(cd.newPostContent)}</textarea>
+
+                        ${
+                          cd.newPostFiles.length
+                            ? `<ul class="flex flex-wrap gap-2">
+                                ${cd.newPostFiles
+                                  .map(
+                                    (f, idx) => `
+                                  <li class="inline-flex items-center gap-2 text-xs bg-surface-2 border border-line px-2.5 py-1.5 rounded-lg">
+                                    <i data-lucide="file-text" class="w-3.5 h-3.5 text-brand-600 shrink-0"></i>
+                                    <span class="truncate max-w-[200px] font-medium">${escapeHtml(f.name)}</span>
+                                    <span class="text-[11px] text-slate-500">${formatFileSize(f.size)}</span>
+                                    <button type="button" data-remove-club-file="${idx}" class="text-slate-500 hover:text-red-600 cursor-pointer" aria-label="Remove file">
+                                      <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                                    </button>
+                                  </li>
+                                `
+                                  )
+                                  .join('')}
+                              </ul>`
+                            : ''
+                        }
+
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                          <label for="club-post-files-input" class="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-brand-700 bg-surface-2 hover:bg-brand-50 border border-line px-3 min-h-9 rounded-lg transition-colors cursor-pointer">
+                            <i data-lucide="upload" class="w-3.5 h-3.5"></i>
+                            <span>Upload PDF / Club Files</span>
+                            <input id="club-post-files-input" type="file" multiple accept="${ACCEPTED_POST_FILE_ATTR}" class="sr-only" />
+                          </label>
+                          <button type="submit" ${cd.isPublishing ? 'disabled' : ''} class="inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-inverse text-sm font-semibold px-4 min-h-10 rounded-lg cursor-pointer">
+                            <i data-lucide="send" class="w-4 h-4"></i>
+                            <span>${cd.isPublishing ? 'Uploading & Posting…' : 'Publish to Club'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </form>
+                </div>`
+              : `<div class="bg-surface-1 rounded-2xl border border-line px-5 py-3.5 flex items-center gap-2.5 text-xs text-slate-600">
+                  <i data-lucide="shield-check" class="w-4 h-4 text-brand-600 shrink-0"></i>
+                  <span>Only club leaders and administrators can publish or edit club posts. Members can like, reply, and download shared files.</span>
+                </div>`
+          }
+
+          ${
+            cd.postsLoading
+              ? `<div class="bg-surface-1 rounded-2xl border border-line p-8 text-center text-xs text-slate-500">Loading club posts…</div>`
+              : cd.postsError
+              ? `<div class="bg-surface-1 rounded-2xl border border-red-200 p-6 text-center text-xs text-red-700">${escapeHtml(cd.postsError)}</div>`
+              : cd.posts.length === 0
+              ? `<div class="bg-surface-1 rounded-2xl border border-dashed border-line p-10 text-center space-y-2">
+                  <i data-lucide="newspaper" class="w-8 h-8 text-slate-400 mx-auto"></i>
+                  <p class="text-sm font-semibold text-slate-900">No club posts yet</p>
+                  <p class="text-xs text-slate-600">Announcements and study resources posted by club admins will appear here.</p>
+                </div>`
+              : `<div class="space-y-4">
+                  ${cd.posts.map((p) => renderPostCard(p, { canManageClub: canManage })).join('')}
+                </div>`
+          }
+        </div>
+
+        <aside class="lg:col-span-4 space-y-5">
+          <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5 space-y-3.5">
+            <div class="flex items-center justify-between">
+              <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <i data-lucide="calendar" class="w-4 h-4 text-brand-600"></i>
+                <span>Upcoming Club Events</span>
+              </h2>
+              <button type="button" data-nav-section="calendar" class="text-xs font-semibold text-brand-700 hover:underline cursor-pointer">Calendar</button>
+            </div>
+            ${
+              clubEvents.length === 0
+                ? `<p class="text-xs text-slate-500">No events scheduled for this club yet.</p>`
+                : `<ul class="space-y-3">
+                    ${clubEvents
+                      .map(
+                        (ev) => `
+                      <li class="p-3.5 rounded-lg bg-surface-2 border border-line space-y-1.5">
+                        <h3 class="text-xs font-bold text-slate-900">${escapeHtml(ev.title)}</h3>
+                        <div class="flex items-center gap-1.5 text-[11px] text-slate-600">
+                          <i data-lucide="calendar" class="w-3.5 h-3.5 text-slate-500"></i>
+                          <span>${formatEventDate(ev.startTime)}</span>
+                        </div>
+                        ${
+                          ev.location
+                            ? `<div class="flex items-center gap-1.5 text-[11px] text-slate-600">
+                                <i data-lucide="map-pin" class="w-3.5 h-3.5 text-slate-500"></i>
+                                <span>${escapeHtml(ev.location)}</span>
+                              </div>`
+                            : ''
+                        }
+                        <div class="pt-1.5 flex items-center justify-between gap-2">
+                          <span class="text-[11px] text-slate-500">${pluralize(ev.goingCount || 0, 'student')} going</span>
+                          <button type="button" data-toggle-event="${ev.eventId}" aria-pressed="${Boolean(ev.isGoing)}" ${state.busyIds.has(`event-${ev.eventId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-md border text-xs px-3 min-h-8 shrink-0 cursor-pointer disabled:opacity-60 ${
+                            ev.isGoing
+                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
+                          }">
+                            ${ev.isGoing ? '<i data-lucide="check" class="w-3.5 h-3.5"></i>' : ''}
+                            <span>Going</span>
+                          </button>
+                        </div>
+                      </li>
+                    `
+                      )
+                      .join('')}
+                  </ul>`
+            }
+          </div>
+        </aside>
+      </div>
+    `;
+  }
+
+  function renderChatAttachmentList(attachments, isMine, isClubChat) {
+    if (!Array.isArray(attachments) || !attachments.length) return '';
+    return `
+      <ul class="mt-2 space-y-1.5">
+        ${attachments
+          .map((att) => {
+            const meta = getFileMeta(att.name, att.mimeType, att.type);
+            const visibility =
+              att.visibility || (isClubChat ? 'CLUB_PRIVATE' : 'PUBLIC');
+            const isPrivate = isProtectedFileUrl(att.url, visibility);
+            return `
+              <li class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-xs ${
+                isMine
+                  ? 'bg-white/10 border-white/25 text-inverse'
+                  : 'bg-surface-1 border-line text-slate-800'
+              }">
+                <div class="flex items-center gap-2 min-w-0">
+                  <span class="text-[10px] font-bold px-1.5 py-0.5 rounded border ${meta.badgeCls} shrink-0">${meta.label}</span>
+                  <span class="font-medium truncate max-w-[180px]">${escapeHtml(att.name || 'File')}</span>
+                </div>
+                <div class="flex items-center gap-1 shrink-0">
+                  ${
+                    meta.isPdf || meta.isImage
+                      ? `<button type="button" data-preview-file data-file-name="${escapeHtml(att.name)}" data-file-url="${escapeHtml(att.url)}" data-file-mime="${escapeHtml(att.mimeType || '')}" data-file-type="${escapeHtml(att.type || '')}" data-file-visibility="${escapeHtml(visibility)}" class="px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                          isMine
+                            ? 'bg-white/15 hover:bg-white/25 text-inverse'
+                            : 'bg-surface-2 hover:bg-surface-1 border border-line text-slate-700'
+                        }">Preview</button>`
+                      : ''
+                  }
+                  ${
+                    isPrivate
+                      ? `<button type="button" data-download-file data-file-name="${escapeHtml(att.name)}" data-file-url="${escapeHtml(att.url)}" data-file-visibility="${escapeHtml(visibility)}" class="px-2 py-1 rounded-md text-[11px] font-semibold cursor-pointer ${
+                          isMine
+                            ? 'bg-white/20 hover:bg-white/30 text-inverse'
+                            : 'bg-brand-700 hover:bg-brand-800 text-inverse'
+                        }">Download</button>`
+                      : `<a href="${escapeHtml(att.url)}" download="${escapeHtml(att.name || 'file')}" target="_blank" rel="noopener noreferrer" class="px-2 py-1 rounded-md text-[11px] font-semibold ${
+                          isMine
+                            ? 'bg-white/20 hover:bg-white/30 text-inverse'
+                            : 'bg-brand-700 hover:bg-brand-800 text-inverse'
+                        }">Download</a>`
+                  }
+                </div>
+              </li>
+            `;
+          })
+          .join('')}
+      </ul>
+    `;
+  }
+
   function renderChatMessageItems(messages) {
     const myId = getCurrentUserId();
+    const isClubChat = state.chat.roomType === 'club';
     if (!messages.length) {
       return `
         <div class="py-12 text-center space-y-2">
@@ -1034,6 +2509,7 @@
       .map((msg) => {
         const isMine = msg.senderId === myId || msg.sender?.userId === myId;
         const senderName = msg.sender?.fullName || 'Student';
+        const attsHtml = renderChatAttachmentList(msg.attachments, isMine, isClubChat);
         return `
           <div class="flex ${isMine ? 'justify-end' : 'justify-start'}">
             <div class="max-w-[82%] sm:max-w-[72%] space-y-1">
@@ -1041,11 +2517,14 @@
                 <span class="font-semibold text-slate-700">${escapeHtml(isMine ? 'You' : senderName)}</span>
                 <span>${formatTimeShort(msg.createdAt)}</span>
               </div>
-              <div class="px-3.5 py-2.5 rounded-2xl text-sm whitespace-pre-wrap break-words ${
+              <div class="px-3.5 py-2.5 rounded-2xl text-sm ${
                 isMine
                   ? 'bg-brand-700 text-inverse rounded-te-sm'
                   : 'bg-surface-2 border border-line text-slate-800 rounded-ts-sm'
-              }">${escapeHtml(msg.content)}</div>
+              }">
+                ${msg.content ? `<div class="whitespace-pre-wrap break-words">${escapeHtml(msg.content)}</div>` : ''}
+                ${attsHtml}
+              </div>
             </div>
           </div>
         `;
@@ -1114,26 +2593,57 @@
                 <div id="chat-messages-list" class="flex-1 overflow-y-auto p-4 sm:p-5 space-y-3">
                   ${renderChatMessageItems(chat.messages)}
                 </div>
-                <form id="chat-message-form" class="p-3 sm:p-4 border-t border-line flex items-center gap-2">
-                  <label for="chat-message-input" class="sr-only">Write a chat message</label>
-                  <input
-                    id="chat-message-input"
-                    type="text"
-                    maxlength="4000"
-                    autocomplete="off"
-                    value="${escapeHtml(chat.draft || '')}"
-                    placeholder="Message ${escapeHtml(chat.room?.title || 'this room')}…"
-                    class="flex-1 text-sm bg-surface-2 border border-line rounded-lg px-3.5 py-2.5 focus:bg-surface-1 focus:border-brand-500 outline-none"
-                  />
-                  <button
-                    type="submit"
-                    id="chat-send-btn"
-                    ${chat.sending ? 'disabled' : ''}
-                    class="inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-inverse text-sm font-semibold px-4 min-h-10 rounded-lg cursor-pointer shrink-0"
-                  >
-                    <i data-lucide="send" class="w-4 h-4"></i>
-                    <span>${chat.sending ? 'Sending…' : 'Send'}</span>
-                  </button>
+                ${
+                  chat.pendingFiles?.length
+                    ? `<div class="px-3 sm:px-4 pt-2.5 border-t border-line flex flex-wrap gap-2 bg-surface-2/60">
+                        ${chat.pendingFiles
+                          .map(
+                            (f, idx) => `
+                          <span class="inline-flex items-center gap-1.5 text-xs bg-surface-1 border border-line px-2.5 py-1 rounded-lg">
+                            <i data-lucide="file-text" class="w-3.5 h-3.5 text-brand-600 shrink-0"></i>
+                            <span class="truncate max-w-[180px] font-medium">${escapeHtml(f.name)}</span>
+                            <span class="text-[11px] text-slate-500">${formatFileSize(f.size)}</span>
+                            <button type="button" data-remove-chat-file="${idx}" class="text-slate-500 hover:text-red-600 cursor-pointer" aria-label="Remove file">
+                              <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                            </button>
+                          </span>
+                        `
+                          )
+                          .join('')}
+                      </div>`
+                    : ''
+                }
+                <form id="chat-message-form" class="p-3 sm:p-4 border-t border-line space-y-1.5">
+                  <div class="flex items-center gap-2">
+                    <label for="chat-file-input" title="Attach PDF or file" class="inline-flex items-center justify-center w-10 h-10 rounded-lg border border-line bg-surface-2 hover:bg-brand-50 text-slate-600 hover:text-brand-700 cursor-pointer shrink-0">
+                      <i data-lucide="paperclip" class="w-4 h-4"></i>
+                      <input id="chat-file-input" type="file" multiple accept="${ACCEPTED_POST_FILE_ATTR}" class="sr-only" />
+                    </label>
+                    <label for="chat-message-input" class="sr-only">Write a chat message</label>
+                    <input
+                      id="chat-message-input"
+                      type="text"
+                      maxlength="4000"
+                      autocomplete="off"
+                      value="${escapeHtml(chat.draft || '')}"
+                      placeholder="Message ${escapeHtml(chat.room?.title || 'this room')}…"
+                      class="flex-1 text-sm bg-surface-2 border border-line rounded-lg px-3.5 py-2.5 focus:bg-surface-1 focus:border-brand-500 outline-none"
+                    />
+                    <button
+                      type="submit"
+                      id="chat-send-btn"
+                      ${chat.sending ? 'disabled' : ''}
+                      class="inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-inverse text-sm font-semibold px-4 min-h-10 rounded-lg cursor-pointer shrink-0"
+                    >
+                      <i data-lucide="send" class="w-4 h-4"></i>
+                      <span>${chat.sending ? 'Sending…' : 'Send'}</span>
+                    </button>
+                  </div>
+                  ${
+                    chat.roomType === 'club'
+                      ? `<p class="text-[11px] text-slate-500 flex items-center gap-1"><i data-lucide="lock" class="w-3 h-3"></i><span>Files uploaded in club chat are private to active club members only.</span></p>`
+                      : ''
+                  }
                 </form>
               </div>`
         }
@@ -1265,15 +2775,16 @@
                       <div class="flex flex-wrap items-center gap-x-4 gap-y-1 pt-1 text-xs text-slate-600">
                         <span>${formatEventDate(ev.startTime)} – ${formatTimeShort(ev.endTime)}</span>
                         ${ev.location ? `<span>· ${escapeHtml(ev.location)}</span>` : ''}
-                        <span>· ${ev.rsvpCount || 0} going</span>
+                        <span>· ${ev.goingCount || 0} going</span>
                       </div>
                     </div>
-                    <button type="button" data-toggle-event="${ev.eventId}" ${state.busyIds.has(`event-${ev.eventId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-sm px-4 min-h-11 shrink-0 cursor-pointer disabled:opacity-60 ${
-                      ev.hasRsvp
+                    <button type="button" data-toggle-event="${ev.eventId}" aria-pressed="${Boolean(ev.isGoing)}" ${state.busyIds.has(`event-${ev.eventId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-sm px-4 min-h-11 shrink-0 cursor-pointer disabled:opacity-60 ${
+                      ev.isGoing
                         ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                         : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
                     }">
-                      ${ev.hasRsvp ? 'Going' : 'RSVP'}
+                      ${ev.isGoing ? '<i data-lucide="check" class="w-4 h-4"></i>' : ''}
+                      <span>Going</span>
                     </button>
                   </li>
                 `
@@ -1286,96 +2797,191 @@
   }
 
   function renderProfileSection() {
-    const { user } = state;
-    const fullName = user.profile?.fullName || user.universityEmail;
-    const deptName =
-      user.profile?.departmentName ||
-      user.profile?.department?.name ||
-      'Almaarefa University';
-    const latestReq = state.verificationStatus?.latestRequest;
-    const isPending = latestReq?.status === 'PENDING';
-    const isRejected = latestReq?.status === 'REJECTED';
+    const pv = state.profileView;
+
+    if (pv.loading) {
+      return `
+        <div class="space-y-4">
+          <div class="bg-surface-1 rounded-2xl border border-line p-6 animate-pulse space-y-3">
+            <div class="flex items-center gap-4">
+              <div class="w-16 h-16 rounded-full bg-slate-200"></div>
+              <div class="space-y-2 flex-1">
+                <div class="h-5 w-48 bg-slate-200 rounded"></div>
+                <div class="h-3.5 w-64 bg-slate-100 rounded"></div>
+              </div>
+            </div>
+          </div>
+          <div class="bg-surface-1 rounded-2xl border border-line p-8 text-center text-xs text-slate-500">Loading profile…</div>
+        </div>
+      `;
+    }
+
+    if (pv.error) {
+      return `
+        <div class="bg-surface-1 rounded-2xl border border-red-200 p-8 text-center space-y-3">
+          <i data-lucide="user-x" class="w-8 h-8 text-red-600 mx-auto"></i>
+          <h1 class="text-base font-bold text-slate-900">Unable to load profile</h1>
+          <p class="text-xs text-slate-600">${escapeHtml(pv.error)}</p>
+          <button type="button" data-nav-section="feed" class="bg-brand-700 hover:bg-brand-800 text-inverse text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer">
+            Back to Campus Feed
+          </button>
+        </div>
+      `;
+    }
+
+    const p = pv.profile;
+    if (!p) {
+      return `<div class="bg-surface-1 rounded-2xl border border-line p-8 text-center text-xs text-slate-500">Loading profile…</div>`;
+    }
+
+    const myId = getCurrentUserId();
+    const isSelf = p.isSelf !== undefined ? p.isSelf : p.userId === myId;
+    const deptName = p.department?.name || 'Almaarefa University';
+    const stats = p.stats || {
+      postsCount: pv.posts.length,
+      followersCount: 0,
+      followingCount: 0,
+    };
 
     return `
       <div class="space-y-6">
-        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 flex items-center gap-4">
-          <div class="w-16 h-16 rounded-xl bg-brand-100 text-brand-700 font-bold text-xl flex items-center justify-center border border-line shrink-0">
-            ${getInitials(fullName)}
-          </div>
-          <div>
-            <div class="flex flex-wrap items-center gap-2">
-              <h1 class="text-xl font-bold text-slate-900">${escapeHtml(fullName)}</h1>
-              <span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full border ${
-                user.isVerified
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-                  : 'bg-amber-50 text-amber-800 border-amber-200'
-              }">
-                ${user.isVerified ? 'Verified Student' : 'Verification pending'}
-              </span>
+        <!-- Profile Header Card -->
+        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 space-y-5">
+          <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+            <div class="flex items-start gap-4 min-w-0">
+              <div class="flex flex-col items-center gap-2 shrink-0">
+                ${renderUserAvatar(p, 'xl')}
+                ${
+                  isSelf
+                    ? `<div class="flex flex-wrap items-center justify-center gap-1.5">
+                        <label for="profile-avatar-input" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-md border border-line bg-surface-2 hover:bg-brand-50 text-slate-700 hover:text-brand-700 cursor-pointer ${pv.avatarBusy ? 'opacity-50 pointer-events-none' : ''}">
+                          <i data-lucide="camera" class="w-3 h-3"></i>
+                          <span>${pv.avatarBusy ? 'Saving…' : p.avatarUrl ? 'Change' : 'Upload Photo'}</span>
+                          <input id="profile-avatar-input" type="file" accept=".jpg,.jpeg,.png,.webp,.gif" class="sr-only" />
+                        </label>
+                        ${
+                          p.avatarUrl
+                            ? `<button type="button" id="remove-avatar-btn" ${pv.avatarBusy ? 'disabled' : ''} class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-md border border-line bg-surface-2 hover:bg-red-50 text-slate-600 hover:text-red-700 cursor-pointer disabled:opacity-50">
+                                <i data-lucide="trash-2" class="w-3 h-3"></i>
+                                <span>Remove</span>
+                              </button>`
+                            : ''
+                        }
+                      </div>`
+                    : ''
+                }
+              </div>
+              <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                  <h1 class="text-xl font-bold text-slate-900">${escapeHtml(p.fullName)}</h1>
+                  ${
+                    p.isVerified
+                      ? `<span class="inline-flex items-center gap-1 text-xs font-semibold px-2.5 py-0.5 rounded-full border bg-emerald-50 text-emerald-700 border-emerald-200">
+                          <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i>
+                          <span>Verified Student</span>
+                        </span>`
+                      : ''
+                  }
+                  ${
+                    p.role && p.role !== 'STUDENT'
+                      ? `<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-line">${escapeHtml(p.role)}</span>`
+                      : ''
+                  }
+                </div>
+                <p class="text-sm text-slate-600 mt-0.5">
+                  @${escapeHtml(p.username || 'student')}${p.universityEmail ? ` · ${escapeHtml(p.universityEmail)}` : ''}
+                </p>
+                <p class="text-xs text-slate-600 mt-1">
+                  Major: <strong class="text-slate-900">${escapeHtml(deptName)}</strong>
+                  ${p.departmentCode || p.department?.code ? ` (${escapeHtml(p.departmentCode || p.department?.code)})` : ''}
+                  ${p.academicYear ? ` · Year ${escapeHtml(p.academicYear)}` : ''}
+                  ${p.studentId ? ` · ID: ${escapeHtml(p.studentId)}` : ''}
+                </p>
+                ${p.bio ? `<p class="text-sm text-slate-700 mt-2.5 leading-relaxed">${escapeHtml(p.bio)}</p>` : ''}
+                ${
+                  Array.isArray(p.clubs) && p.clubs.length
+                    ? `<div class="mt-3 flex flex-wrap items-center gap-2" aria-label="Joined clubs">
+                        <span class="text-xs font-semibold text-slate-500">Clubs:</span>
+                        ${p.clubs
+                          .map((c) => {
+                            const cid = escapeHtml(c.clubId || c.id || '');
+                            return `
+                              <a
+                                href="/clubs/${cid}"
+                                data-open-club="${cid}"
+                                class="inline-flex items-center gap-1.5 text-xs font-semibold px-2.5 py-1 rounded-full bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 transition-colors cursor-pointer"
+                              >
+                                <i data-lucide="users" class="w-3 h-3 shrink-0"></i>
+                                <span>${escapeHtml(c.name)}</span>
+                              </a>
+                            `;
+                          })
+                          .join('')}
+                      </div>`
+                    : ''
+                }
+              </div>
             </div>
-            <p class="text-sm text-slate-600 mt-0.5">@${escapeHtml(user.profile?.username || 'student')} · ${escapeHtml(user.universityEmail)}</p>
-            <p class="text-xs text-slate-600 mt-1">
-              Department: <strong class="text-slate-900">${escapeHtml(deptName)}</strong>
-              ${user.profile?.studentId ? ` · Student ID: ${escapeHtml(user.profile.studentId)}` : ''}
-            </p>
+
+            ${
+              !isSelf
+                ? `<button
+                    type="button"
+                    data-toggle-follow="${escapeHtml(p.userId)}"
+                    ${pv.followBusy ? 'disabled' : ''}
+                    class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-sm px-5 min-h-10 shrink-0 cursor-pointer disabled:opacity-60 transition-colors ${
+                      p.isFollowing
+                        ? 'bg-surface-2 text-slate-800 border-line hover:bg-red-50 hover:text-red-700 hover:border-red-200'
+                        : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
+                    }"
+                  >
+                    <i data-lucide="${p.isFollowing ? 'user-check' : 'user-plus'}" class="w-4 h-4"></i>
+                    <span>${pv.followBusy ? 'Updating…' : p.isFollowing ? 'Following' : 'Follow'}</span>
+                  </button>`
+                : ''
+            }
+          </div>
+
+          <!-- 3 Live Profile Stats -->
+          <div class="grid grid-cols-3 gap-3 pt-4 border-t border-line">
+            <div class="p-3 rounded-xl bg-surface-2 border border-line text-center">
+              <div class="text-lg font-bold text-slate-900">${stats.postsCount}</div>
+              <div class="text-xs font-medium text-slate-500">Posts</div>
+            </div>
+            <div class="p-3 rounded-xl bg-surface-2 border border-line text-center">
+              <div class="text-lg font-bold text-slate-900">${stats.followersCount}</div>
+              <div class="text-xs font-medium text-slate-500">Followers</div>
+            </div>
+            <div class="p-3 rounded-xl bg-surface-2 border border-line text-center">
+              <div class="text-lg font-bold text-slate-900">${stats.followingCount}</div>
+              <div class="text-xs font-medium text-slate-500">Following</div>
+            </div>
           </div>
         </div>
 
-        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 space-y-4">
-          <div>
-            <h2 class="text-base font-bold text-slate-900">University identity verification</h2>
-            <p class="text-sm text-slate-600 mt-1">Upload a clear photo or PDF of your official Almaarefa University Student ID card.</p>
+        <!-- User's Own Posts -->
+        <div class="space-y-4">
+          <div class="flex items-center justify-between">
+            <h2 class="text-base font-bold text-slate-900">
+              ${isSelf ? 'Your Posts' : `${escapeHtml(p.fullName.split(' ')[0])}’s Posts`}
+            </h2>
+            <span class="text-xs text-slate-500">${pluralize(stats.postsCount, 'post')}</span>
           </div>
+
           ${
-            user.isVerified
-              ? `
-            <div class="p-4 rounded-lg border text-sm flex items-start gap-2.5 bg-emerald-50 border-emerald-200 text-emerald-900">
-              <i data-lucide="check-circle-2" class="w-5 h-5 text-emerald-600 icon-semibold shrink-0"></i>
-              <div>
-                <strong>Your student identity is verified.</strong>
-                <p class="mt-0.5 text-xs">You have full access to publish posts, join course communities, and RSVP to campus events.</p>
-              </div>
-            </div>
-          `
-              : isPending
-              ? `
-            <div class="p-4 rounded-lg border text-sm flex items-start gap-2.5 bg-blue-50 border-blue-200 text-blue-900">
-              <i data-lucide="clock" class="w-5 h-5 text-blue-600 icon-semibold shrink-0"></i>
-              <div>
-                <strong>Verification submitted — pending review</strong>
-                <p class="mt-0.5 text-xs">Submitted Student ID: ${escapeHtml(latestReq.submittedStudentId)}. Student Affairs administrators will review your document shortly.</p>
-              </div>
-            </div>
-          `
-              : `
-            <div class="space-y-3">
-              ${
-                isRejected
-                  ? `<div role="alert" class="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">
-                      Previous request was rejected.${latestReq.reviewerNote ? ` Reason: ${escapeHtml(latestReq.reviewerNote)}` : ''} Please upload a clearer ID image or PDF.
-                    </div>`
-                  : ''
-              }
-              <label for="student-id-file" class="block border-2 border-dashed border-line hover:border-brand-500 bg-surface-2 rounded-xl p-6 text-center cursor-pointer transition-colors">
-                <i data-lucide="upload-cloud" class="w-8 h-8 text-slate-500 icon-semibold mx-auto mb-2"></i>
-                <span class="block text-sm font-semibold text-slate-800">
-                  ${state.idFile ? escapeHtml(state.idFile.name) : 'Choose your Student ID photo or PDF'}
-                </span>
-                <span class="block text-xs text-slate-600 mt-1">
-                  ${state.idFile ? `${(state.idFile.size / 1024).toFixed(0)} KB · Click to choose another file` : 'JPG, PNG, or PDF · Max 5 MB'}
-                </span>
-                <input id="student-id-file" type="file" accept=".jpg,.jpeg,.png,.pdf,image/jpeg,image/png,application/pdf" class="sr-only" />
-              </label>
-              ${
-                state.idFileError
-                  ? `<p role="alert" class="text-xs font-medium text-red-700">${escapeHtml(state.idFileError)}</p>`
-                  : ''
-              }
-              <button type="button" id="submit-id-btn" ${!state.idFile || state.isSubmittingVerification ? 'disabled' : ''} class="bg-brand-700 hover:bg-brand-800 disabled:opacity-60 disabled:cursor-not-allowed text-inverse text-sm font-semibold px-4 min-h-11 rounded-lg transition-colors cursor-pointer">
-                ${state.isSubmittingVerification ? 'Uploading & Submitting…' : 'Submit for verification'}
-              </button>
-            </div>
-          `
+            pv.posts.length === 0
+              ? `<div class="bg-surface-1 rounded-2xl border border-dashed border-line p-10 text-center space-y-2">
+                  <i data-lucide="file-text" class="w-8 h-8 text-slate-400 mx-auto"></i>
+                  <p class="text-sm font-semibold text-slate-900">No posts yet</p>
+                  <p class="text-xs text-slate-600">${
+                    isSelf
+                      ? 'Share a question or update in the Campus Feed or a Course Group to see your posts here.'
+                      : 'This student has not published any visible posts yet.'
+                  }</p>
+                </div>`
+              : `<div class="space-y-4">
+                  ${pv.posts.map((post) => renderPostCard(post)).join('')}
+                </div>`
           }
         </div>
       </div>
@@ -1389,12 +2995,11 @@
           <div>
             <span class="text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-2.5 py-1 rounded-full">Admin only</span>
             <h1 class="text-xl font-bold text-slate-900 mt-2">Content Moderation &amp; Governance</h1>
-            <p class="text-sm text-slate-600 mt-0.5">Review flagged posts and pending Student ID verification requests.</p>
+            <p class="text-sm text-slate-600 mt-0.5">Review flagged posts reported by students.</p>
           </div>
           <i data-lucide="shield-alert" class="w-10 h-10 text-brand-700 icon-bold hidden sm:block"></i>
         </div>
 
-        <!-- Pending Reports -->
         <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5">
           <h2 class="text-sm font-bold text-slate-900 mb-3">
             Pending content reports
@@ -1444,40 +3049,6 @@
                 </div>`
           }
         </div>
-
-        <!-- Pending Student Verifications -->
-        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5">
-          <h2 class="text-sm font-bold text-slate-900 mb-3">
-            Pending Student ID verifications
-            <span class="ms-1 text-xs font-semibold text-slate-600 bg-surface-2 border border-line px-2 py-0.5 rounded-full">${state.adminVerifications.length}</span>
-          </h2>
-          ${
-            state.adminVerifications.length === 0
-              ? `<p class="text-sm text-slate-600 py-6 text-center">No pending verification requests.</p>`
-              : `<div class="space-y-3">
-                  ${state.adminVerifications
-                    .map(
-                      (v) => `
-                    <div class="p-4 rounded-lg bg-surface-2 border border-line flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                      <div class="min-w-0">
-                        <p class="text-sm font-semibold text-slate-900">${escapeHtml(v.student?.fullName || v.submittedStudentId)} (${escapeHtml(v.submittedStudentId)})</p>
-                        <p class="text-xs text-slate-600 mt-0.5">${escapeHtml(v.student?.universityEmail || '')}</p>
-                      </div>
-                      <div class="flex items-center gap-2 shrink-0">
-                        <button type="button" data-review-verification="${v.requestId}" data-status="APPROVED" class="bg-emerald-600 hover:bg-emerald-700 text-inverse text-xs font-semibold px-3 min-h-9 rounded-md cursor-pointer">
-                          Approve
-                        </button>
-                        <button type="button" data-review-verification="${v.requestId}" data-status="REJECTED" class="bg-surface-3 border border-line hover:bg-red-50 text-red-700 text-xs font-semibold px-3 min-h-9 rounded-md cursor-pointer">
-                          Reject
-                        </button>
-                      </div>
-                    </div>
-                  `
-                    )
-                    .join('')}
-                </div>`
-          }
-        </div>
       </div>
     `;
   }
@@ -1486,6 +3057,9 @@
     return (
       state.posts.find((p) => p.postId === postId) ||
       state.bookmarks.find((p) => p.postId === postId) ||
+      state.courseDetail.posts.find((p) => p.postId === postId) ||
+      state.clubDetail.posts.find((p) => p.postId === postId) ||
+      state.profileView.posts.find((p) => p.postId === postId) ||
       null
     );
   }
@@ -1495,12 +3069,31 @@
     state.bookmarks = state.bookmarks.map((p) =>
       p.postId === postId ? updater(p) : p
     );
+    state.courseDetail.posts = state.courseDetail.posts.map((p) =>
+      p.postId === postId ? updater(p) : p
+    );
+    state.clubDetail.posts = state.clubDetail.posts.map((p) =>
+      p.postId === postId ? updater(p) : p
+    );
+    state.profileView.posts = state.profileView.posts.map((p) =>
+      p.postId === postId ? updater(p) : p
+    );
   }
 
   function removePostFromState(postId) {
+    const wasInProfile = state.profileView.posts.some((p) => p.postId === postId);
     state.posts = state.posts.filter((p) => p.postId !== postId);
     state.bookmarks = state.bookmarks.filter((p) => p.postId !== postId);
+    state.courseDetail.posts = state.courseDetail.posts.filter((p) => p.postId !== postId);
+    state.clubDetail.posts = state.clubDetail.posts.filter((p) => p.postId !== postId);
+    state.profileView.posts = state.profileView.posts.filter((p) => p.postId !== postId);
     state.adminReports = state.adminReports.filter((r) => r.postId !== postId);
+    if (wasInProfile && state.profileView.profile?.stats) {
+      state.profileView.profile.stats.postsCount = Math.max(
+        0,
+        state.profileView.profile.stats.postsCount - 1
+      );
+    }
     delete state.expandedComments[postId];
   }
 
@@ -1535,6 +3128,247 @@
     }
   }
 
+  async function openProfile(targetUserId, { replaceHistory = false } = {}) {
+    closeChatStream();
+    const resolvedId = targetUserId || getCurrentUserId();
+    state.activeSection = 'profile';
+    state.profileView = {
+      userId: resolvedId,
+      profile: null,
+      posts: [],
+      loading: true,
+      error: null,
+      followBusy: false,
+      avatarBusy: false,
+    };
+    state.userSearch.open = false;
+    renderUserSearchDropdown();
+
+    if (resolvedId) {
+      updateBrowserUrl(`/profile/${encodeURIComponent(resolvedId)}`, replaceHistory);
+    } else {
+      updateBrowserUrl('/profile', replaceHistory);
+    }
+    renderShell();
+    window.scrollTo({ top: 0 });
+
+    if (!resolvedId) {
+      state.profileView.loading = false;
+      state.profileView.error = 'Profile ID is missing.';
+      renderShell();
+      return;
+    }
+
+    try {
+      const [profile, postsRes] = await Promise.all([
+        window.DataService.getProfile(resolvedId),
+        window.DataService.getProfilePosts(resolvedId),
+      ]);
+      if (state.activeSection !== 'profile' || state.profileView.userId !== resolvedId) {
+        return;
+      }
+      state.profileView.profile = profile;
+      state.profileView.posts = postsRes.posts || [];
+      state.profileView.loading = false;
+      state.profileView.error = null;
+    } catch (err) {
+      if (state.activeSection !== 'profile' || state.profileView.userId !== resolvedId) {
+        return;
+      }
+      state.profileView.loading = false;
+      state.profileView.error = err?.message || 'Unable to load student profile.';
+    }
+    renderShell();
+  }
+
+  async function loadCourseGroupFiles(groupId) {
+    state.courseDetail.filesLoading = true;
+    state.courseDetail.filesError = null;
+    renderShell();
+    try {
+      const res = await window.DataService.getClassGroupFiles(groupId, {
+        search: state.courseDetail.filesSearch || undefined,
+        type: state.courseDetail.filesType || 'all',
+        limit: 100,
+      });
+      if (state.courseDetail.groupId !== groupId) return;
+      state.courseDetail.files = res.files || [];
+    } catch (err) {
+      if (state.courseDetail.groupId !== groupId) return;
+      state.courseDetail.filesError = err?.message || 'Unable to load course files.';
+    } finally {
+      if (state.courseDetail.groupId === groupId) {
+        state.courseDetail.filesLoading = false;
+        renderShell();
+      }
+    }
+  }
+
+  async function openCourseGroup(groupId, subtab = 'posts', { replaceHistory = false } = {}) {
+    closeChatStream();
+    const existingGroup = state.classGroups.find((g) => g.groupId === groupId) || null;
+    const validSub = subtab === 'files' || subtab === 'members' ? subtab : 'posts';
+    state.activeSection = 'course_detail';
+    state.courseDetail = {
+      groupId,
+      group: existingGroup,
+      subtab: validSub,
+      posts: [],
+      postsLoading: true,
+      postsError: null,
+      files: [],
+      filesLoading: true,
+      filesError: null,
+      filesSearch: '',
+      filesType: 'all',
+      filesSource: 'all',
+      members: [],
+      membersLoading: true,
+      newPostContent: '',
+      newPostFiles: [],
+      isPublishing: false,
+    };
+
+    const nextUrl = `/index.html?tab=course_detail&groupId=${encodeURIComponent(groupId)}&subtab=${encodeURIComponent(validSub)}`;
+    updateBrowserUrl(nextUrl, replaceHistory);
+    renderShell();
+    window.scrollTo({ top: 0 });
+
+    try {
+      const [group, postsRes, filesRes, membersRes] = await Promise.all([
+        window.DataService.getClassGroup(groupId),
+        window.DataService.getPosts({
+          feedType: 'class_group',
+          targetId: groupId,
+          limit: 50,
+        }),
+        window.DataService.getClassGroupFiles(groupId, { limit: 100 }),
+        window.DataService.getClassGroupMembers(groupId, { limit: 100 }),
+      ]);
+      if (state.activeSection !== 'course_detail' || state.courseDetail.groupId !== groupId) {
+        return;
+      }
+      state.courseDetail.group = group;
+      state.courseDetail.posts = postsRes.posts || [];
+      state.courseDetail.files = filesRes.files || [];
+      state.courseDetail.members = membersRes.members || [];
+      state.courseDetail.postsLoading = false;
+      state.courseDetail.filesLoading = false;
+      state.courseDetail.membersLoading = false;
+      state.classGroups = state.classGroups.map((g) =>
+        g.groupId === groupId ? { ...g, ...group } : g
+      );
+    } catch (err) {
+      if (state.activeSection !== 'course_detail' || state.courseDetail.groupId !== groupId) {
+        return;
+      }
+      state.courseDetail.postsLoading = false;
+      state.courseDetail.filesLoading = false;
+      state.courseDetail.membersLoading = false;
+      state.courseDetail.postsError = err?.message || 'Unable to load course group.';
+      state.courseDetail.filesError = err?.message || 'Unable to load course files.';
+    }
+    renderShell();
+  }
+
+  async function loadClubFiles(clubId) {
+    state.clubDetail.filesLoading = true;
+    state.clubDetail.filesError = null;
+    renderShell();
+    try {
+      const res = await window.DataService.getClubFiles(clubId, {
+        search: state.clubDetail.filesSearch || undefined,
+        type: state.clubDetail.filesType || 'all',
+        source: state.clubDetail.filesSource || 'all',
+        limit: 100,
+      });
+      if (state.clubDetail.clubId !== clubId) return;
+      state.clubDetail.files = res.files || [];
+    } catch (err) {
+      if (state.clubDetail.clubId !== clubId) return;
+      state.clubDetail.filesError = err?.message || 'Unable to load club files.';
+    } finally {
+      if (state.clubDetail.clubId === clubId) {
+        state.clubDetail.filesLoading = false;
+        renderShell();
+      }
+    }
+  }
+
+  async function openClubDetail(clubId, subtab = 'posts', { replaceHistory = false } = {}) {
+    closeChatStream();
+    const existingClub = state.clubs.find((c) => c.clubId === clubId) || null;
+    const validSub = subtab === 'files' || subtab === 'members' ? subtab : 'posts';
+    state.activeSection = 'club_detail';
+    state.clubDetail = {
+      clubId,
+      club: existingClub,
+      subtab: validSub,
+      posts: [],
+      postsLoading: true,
+      postsError: null,
+      files: [],
+      filesLoading: true,
+      filesError: null,
+      filesSearch: '',
+      filesType: 'all',
+      filesSource: 'all',
+      members: [],
+      membersLoading: true,
+      events: [],
+      newPostContent: '',
+      newPostType: 'CLUB_EVENT',
+      newPostFiles: [],
+      isPublishing: false,
+    };
+
+    const nextUrl =
+      validSub === 'posts'
+        ? `/clubs/${encodeURIComponent(clubId)}`
+        : `/clubs/${encodeURIComponent(clubId)}?subtab=${encodeURIComponent(validSub)}`;
+    updateBrowserUrl(nextUrl, replaceHistory);
+    renderShell();
+    window.scrollTo({ top: 0 });
+
+    try {
+      const [club, postsRes, filesRes, membersRes, clubEvents] = await Promise.all([
+        window.DataService.getClub(clubId),
+        window.DataService.getPosts({
+          feedType: 'club',
+          targetId: clubId,
+          limit: 50,
+        }),
+        window.DataService.getClubFiles(clubId, { limit: 100 }),
+        window.DataService.getClubMembers(clubId, { limit: 100 }),
+        window.DataService.getEvents({ clubId }),
+      ]);
+      if (state.activeSection !== 'club_detail' || state.clubDetail.clubId !== clubId) {
+        return;
+      }
+      state.clubDetail.club = club;
+      state.clubDetail.posts = postsRes.posts || [];
+      state.clubDetail.files = filesRes.files || [];
+      state.clubDetail.members = membersRes.members || [];
+      state.clubDetail.events = clubEvents || [];
+      state.clubDetail.postsLoading = false;
+      state.clubDetail.filesLoading = false;
+      state.clubDetail.membersLoading = false;
+      state.clubs = state.clubs.map((c) =>
+        c.clubId === clubId ? { ...c, ...club } : c
+      );
+    } catch (err) {
+      if (state.activeSection !== 'club_detail' || state.clubDetail.clubId !== clubId) {
+        return;
+      }
+      state.clubDetail.postsLoading = false;
+      state.clubDetail.filesLoading = false;
+      state.clubDetail.membersLoading = false;
+      state.clubDetail.postsError = err?.message || 'Unable to load student club.';
+      state.clubDetail.filesError = err?.message || 'Unable to load club files.';
+    }
+    renderShell();
+  }
+
   async function openChat(roomType, roomId) {
     closeChatStream();
     state.activeSection = 'chat';
@@ -1547,11 +3381,12 @@
       error: null,
       errorCode: null,
       draft: '',
+      pendingFiles: [],
       sending: false,
       status: 'connecting',
     };
-    const nextUrl = `index.html?tab=chat&roomType=${encodeURIComponent(roomType)}&roomId=${encodeURIComponent(roomId)}`;
-    window.history.replaceState(null, '', nextUrl);
+    const nextUrl = `/index.html?tab=chat&roomType=${encodeURIComponent(roomType)}&roomId=${encodeURIComponent(roomId)}`;
+    updateBrowserUrl(nextUrl, true);
     renderShell();
     window.scrollTo({ top: 0 });
 
@@ -1579,7 +3414,6 @@
           if (state.activeSection !== 'chat' || state.chat.roomId !== roomId) return;
           if (state.chat.status !== status) {
             state.chat.status = status;
-            // Only update status without losing focus in chat input
             const inputEl = document.getElementById('chat-message-input');
             const wasFocused = document.activeElement === inputEl;
             if (!wasFocused) renderShell();
@@ -1638,7 +3472,6 @@
     state.loadError = null;
     renderShell();
 
-    // Health check (non-blocking for UI)
     window.DataService.getHealth()
       .then((h) => setApiBadge(h, false))
       .catch(() => setApiBadge(null, true));
@@ -1659,34 +3492,20 @@
         window.DataService.getClassGroups(),
         window.DataService.getClubs(),
         window.DataService.getEvents(),
-        window.DataService.getVerificationStatus(),
       ];
       if (user.role === 'ADMIN') {
-        requests.push(
-          window.DataService.getAdminReports('PENDING'),
-          window.DataService.getAdminVerifications('PENDING')
-        );
+        requests.push(window.DataService.getAdminReports('PENDING'));
       }
 
-      const [
-        postsRes,
-        bookmarksRes,
-        groups,
-        clubs,
-        events,
-        verStatus,
-        adminReports,
-        adminVerifications,
-      ] = await Promise.all(requests);
+      const [postsRes, bookmarksRes, groups, clubs, events, adminReports] =
+        await Promise.all(requests);
 
       state.posts = postsRes.posts || [];
       state.bookmarks = bookmarksRes.posts || [];
       state.classGroups = groups || [];
       state.clubs = clubs || [];
       state.events = events || [];
-      state.verificationStatus = verStatus || null;
       state.adminReports = adminReports || [];
-      state.adminVerifications = adminVerifications || [];
     } catch (err) {
       state.loadError = err?.message || 'Failed to load campus data.';
     } finally {
@@ -1694,31 +3513,130 @@
       renderShell();
     }
 
-    if (
-      !state.loadError &&
-      state.activeSection === 'chat' &&
-      state.chat.roomType &&
-      state.chat.roomId
-    ) {
-      openChat(state.chat.roomType, state.chat.roomId);
+    if (!state.loadError) {
+      if (state.activeSection === 'profile') {
+        openProfile(state.profileView.userId || getCurrentUserId(), {
+          replaceHistory: true,
+        });
+      } else if (state.activeSection === 'course_detail' && state.courseDetail.groupId) {
+        openCourseGroup(
+          state.courseDetail.groupId,
+          state.courseDetail.subtab,
+          { replaceHistory: true }
+        );
+      } else if (state.activeSection === 'club_detail' && state.clubDetail.clubId) {
+        openClubDetail(
+          state.clubDetail.clubId,
+          state.clubDetail.subtab,
+          { replaceHistory: true }
+        );
+      } else if (
+        state.activeSection === 'chat' &&
+        state.chat.roomType &&
+        state.chat.roomId
+      ) {
+        openChat(state.chat.roomType, state.chat.roomId);
+      }
     }
   }
 
-  // Global search handler
-  document.getElementById('global-search-input')?.addEventListener('input', (e) => {
-    state.searchQuery = e.target.value.trim();
-    if (searchTimer) clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
-      if (state.activeSection !== 'feed') {
-        closeChatStream();
-        state.activeSection = 'feed';
+  // Global search bar: live user profile search dropdown + Enter searches feed posts
+  const globalSearchInput = document.getElementById('global-search-input');
+  globalSearchInput?.addEventListener('input', (e) => {
+    const q = e.target.value.trim();
+    state.userSearch.query = q;
+
+    if (userSearchTimer) clearTimeout(userSearchTimer);
+    if (!q) {
+      state.userSearch.open = false;
+      state.userSearch.loading = false;
+      state.userSearch.results = [];
+      state.userSearch.error = null;
+      renderUserSearchDropdown();
+      return;
+    }
+
+    state.userSearch.open = true;
+    state.userSearch.loading = true;
+    state.userSearch.error = null;
+    renderUserSearchDropdown();
+
+    const seq = ++userSearchSeq;
+    userSearchTimer = setTimeout(async () => {
+      try {
+        const results = await window.DataService.searchProfiles(q, 8);
+        if (seq !== userSearchSeq) return;
+        state.userSearch.results = results;
+        state.userSearch.loading = false;
+        state.userSearch.error = null;
+      } catch (err) {
+        if (seq !== userSearchSeq) return;
+        state.userSearch.loading = false;
+        state.userSearch.results = [];
+        state.userSearch.error = err?.message || 'Unable to search students.';
       }
+      renderUserSearchDropdown();
+    }, 220);
+  });
+
+  globalSearchInput?.addEventListener('focus', () => {
+    if (state.userSearch.query) {
+      state.userSearch.open = true;
+      renderUserSearchDropdown();
+    }
+  });
+
+  globalSearchInput?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      const q = globalSearchInput.value.trim();
+      state.userSearch.open = false;
+      renderUserSearchDropdown();
+      state.searchQuery = q;
+      closeChatStream();
+      state.activeSection = 'feed';
+      updateBrowserUrl('/index.html');
       loadFeedOnly();
-    }, 300);
+    } else if (e.key === 'Escape') {
+      state.userSearch.open = false;
+      renderUserSearchDropdown();
+    }
+  });
+
+  window.addEventListener('popstate', () => {
+    const route = parseInitialRoute();
+    if (route.section === 'profile') {
+      openProfile(route.profileUserId || getCurrentUserId(), {
+        replaceHistory: true,
+      });
+    } else if (route.section === 'course_detail' && route.groupId) {
+      openCourseGroup(route.groupId, route.groupSubtab, {
+        replaceHistory: true,
+      });
+    } else if (route.section === 'club_detail' && route.clubId) {
+      openClubDetail(route.clubId, route.clubSubtab, {
+        replaceHistory: true,
+      });
+    } else {
+      closeChatStream();
+      state.activeSection = route.section;
+      renderShell();
+    }
   });
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
+      if (state.userSearch.open) {
+        state.userSearch.open = false;
+        renderUserSearchDropdown();
+      }
+      if (state.filePreviewModal) {
+        closeFilePreviewModal();
+        renderModal();
+      }
+      if (state.editPostModal && !state.editPostModal.submitting) {
+        state.editPostModal = null;
+        renderModal();
+      }
       if (state.deleteOwnPostModal && !state.deleteOwnPostModal.submitting) {
         state.deleteOwnPostModal = null;
         renderModal();
@@ -1734,6 +3652,73 @@
 
   // Event delegation
   document.addEventListener('click', async (e) => {
+    if (!e.target.closest('#global-search-wrapper') && state.userSearch.open) {
+      state.userSearch.open = false;
+      renderUserSearchDropdown();
+    }
+
+    const searchProfileBtn = e.target.closest('[data-search-profile]');
+    if (searchProfileBtn) {
+      const uid = searchProfileBtn.getAttribute('data-search-profile');
+      if (globalSearchInput) globalSearchInput.value = '';
+      state.userSearch.query = '';
+      state.userSearch.open = false;
+      renderUserSearchDropdown();
+      await openProfile(uid);
+      return;
+    }
+
+    if (e.target.closest('#search-posts-fallback-btn')) {
+      const q = state.userSearch.query;
+      state.userSearch.open = false;
+      renderUserSearchDropdown();
+      state.searchQuery = q;
+      closeChatStream();
+      state.activeSection = 'feed';
+      updateBrowserUrl('/index.html');
+      loadFeedOnly();
+      return;
+    }
+
+    if (e.target.closest('#clear-post-search-btn')) {
+      state.searchQuery = '';
+      if (globalSearchInput) globalSearchInput.value = '';
+      loadFeedOnly();
+      return;
+    }
+
+    const openProfileEl = e.target.closest('[data-open-profile]');
+    if (openProfileEl) {
+      e.preventDefault();
+      const uid = openProfileEl.getAttribute('data-open-profile');
+      if (uid) {
+        await openProfile(uid);
+      }
+      return;
+    }
+
+    const previewBtn = e.target.closest('[data-preview-file]');
+    if (previewBtn) {
+      await openFilePreview({
+        name: previewBtn.getAttribute('data-file-name') || 'Attachment',
+        url: previewBtn.getAttribute('data-file-url') || '',
+        mimeType: previewBtn.getAttribute('data-file-mime') || '',
+        attachmentType: previewBtn.getAttribute('data-file-type') || 'DOCUMENT',
+        visibility: previewBtn.getAttribute('data-file-visibility') || 'PUBLIC',
+      });
+      return;
+    }
+
+    const downloadBtn = e.target.closest('[data-download-file]');
+    if (downloadBtn) {
+      await triggerProtectedDownload({
+        url: downloadBtn.getAttribute('data-file-url') || '',
+        fileName: downloadBtn.getAttribute('data-file-name') || 'club-file',
+        visibility: downloadBtn.getAttribute('data-file-visibility') || 'CLUB_PRIVATE',
+      });
+      return;
+    }
+
     if (e.target.closest('#retry-bootstrap-btn')) {
       bootstrapDashboard();
       return;
@@ -1753,6 +3738,16 @@
       e.target.closest('[data-close-modal]') ||
       e.target.hasAttribute?.('data-modal-backdrop')
     ) {
+      if (state.filePreviewModal) {
+        closeFilePreviewModal();
+        renderModal();
+        return;
+      }
+      if (state.editPostModal && !state.editPostModal.submitting) {
+        state.editPostModal = null;
+        renderModal();
+        return;
+      }
       if (state.deleteOwnPostModal && !state.deleteOwnPostModal.submitting) {
         state.deleteOwnPostModal = null;
         renderModal();
@@ -1775,7 +3770,7 @@
       const target = closeChatBtn.getAttribute('data-close-chat') || 'courses';
       closeChatStream();
       state.activeSection = target;
-      window.history.replaceState(null, '', `index.html?tab=${target}`);
+      updateBrowserUrl(`/index.html?tab=${encodeURIComponent(target)}`);
       renderShell();
       window.scrollTo({ top: 0 });
       return;
@@ -1789,17 +3784,208 @@
       return;
     }
 
+    const openCourseBtn = e.target.closest('[data-open-course]');
+    if (openCourseBtn) {
+      const groupId = openCourseBtn.getAttribute('data-open-course');
+      const subtab = openCourseBtn.getAttribute('data-course-subtab') || 'posts';
+      if (groupId) {
+        await openCourseGroup(groupId, subtab);
+      }
+      return;
+    }
+
+    const openClubBtn = e.target.closest('[data-open-club]');
+    if (openClubBtn) {
+      e.preventDefault();
+      const clubId = openClubBtn.getAttribute('data-open-club');
+      const subtab = openClubBtn.getAttribute('data-club-subtab') || 'posts';
+      if (clubId) {
+        await openClubDetail(clubId, subtab);
+      }
+      return;
+    }
+
+    const courseTabBtn = e.target.closest('[data-course-tab]');
+    if (courseTabBtn && state.activeSection === 'course_detail') {
+      const rawTab = courseTabBtn.getAttribute('data-course-tab');
+      const nextTab =
+        rawTab === 'files' || rawTab === 'members' ? rawTab : 'posts';
+      state.courseDetail.subtab = nextTab;
+      updateBrowserUrl(
+        `/index.html?tab=course_detail&groupId=${encodeURIComponent(state.courseDetail.groupId || '')}&subtab=${nextTab}`,
+        true
+      );
+      renderShell();
+      if (nextTab === 'files' && state.courseDetail.groupId) {
+        loadCourseGroupFiles(state.courseDetail.groupId);
+      }
+      return;
+    }
+
+    const clubTabBtn = e.target.closest('[data-club-tab]');
+    if (clubTabBtn && state.activeSection === 'club_detail') {
+      const rawTab = clubTabBtn.getAttribute('data-club-tab');
+      const nextTab =
+        rawTab === 'files' || rawTab === 'members' ? rawTab : 'posts';
+      state.clubDetail.subtab = nextTab;
+      const cid = state.clubDetail.clubId || '';
+      updateBrowserUrl(
+        nextTab === 'posts'
+          ? `/clubs/${encodeURIComponent(cid)}`
+          : `/clubs/${encodeURIComponent(cid)}?subtab=${nextTab}`,
+        true
+      );
+      renderShell();
+      if (nextTab === 'files' && cid) {
+        loadClubFiles(cid);
+      }
+      return;
+    }
+
+    const fileTypeBtn = e.target.closest('[data-course-file-type]');
+    if (fileTypeBtn && state.activeSection === 'course_detail') {
+      state.courseDetail.filesType = fileTypeBtn.getAttribute('data-course-file-type') || 'all';
+      if (state.courseDetail.groupId) {
+        loadCourseGroupFiles(state.courseDetail.groupId);
+      }
+      return;
+    }
+
+    const clubFileTypeBtn = e.target.closest('[data-club-file-type]');
+    if (clubFileTypeBtn && state.activeSection === 'club_detail') {
+      state.clubDetail.filesType = clubFileTypeBtn.getAttribute('data-club-file-type') || 'all';
+      if (state.clubDetail.clubId) {
+        loadClubFiles(state.clubDetail.clubId);
+      }
+      return;
+    }
+
+    const clubFileSourceBtn = e.target.closest('[data-club-file-source]');
+    if (clubFileSourceBtn && state.activeSection === 'club_detail') {
+      state.clubDetail.filesSource = clubFileSourceBtn.getAttribute('data-club-file-source') || 'all';
+      if (state.clubDetail.clubId) {
+        loadClubFiles(state.clubDetail.clubId);
+      }
+      return;
+    }
+
+    const removeChatFileBtn = e.target.closest('[data-remove-chat-file]');
+    if (removeChatFileBtn && state.activeSection === 'chat') {
+      const idx = Number(removeChatFileBtn.getAttribute('data-remove-chat-file'));
+      state.chat.pendingFiles = (state.chat.pendingFiles || []).filter(
+        (_, i) => i !== idx
+      );
+      renderShell();
+      return;
+    }
+
+    const removeCourseFileBtn = e.target.closest('[data-remove-course-file]');
+    if (removeCourseFileBtn) {
+      const idx = Number(removeCourseFileBtn.getAttribute('data-remove-course-file'));
+      state.courseDetail.newPostFiles = state.courseDetail.newPostFiles.filter(
+        (_, i) => i !== idx
+      );
+      renderShell();
+      return;
+    }
+
+    const removeClubFileBtn = e.target.closest('[data-remove-club-file]');
+    if (removeClubFileBtn) {
+      const idx = Number(removeClubFileBtn.getAttribute('data-remove-club-file'));
+      state.clubDetail.newPostFiles = state.clubDetail.newPostFiles.filter(
+        (_, i) => i !== idx
+      );
+      renderShell();
+      return;
+    }
+
+    const removeEditAttBtn = e.target.closest('[data-remove-edit-att]');
+    if (removeEditAttBtn && state.editPostModal) {
+      const idx = Number(removeEditAttBtn.getAttribute('data-remove-edit-att'));
+      state.editPostModal.attachments = state.editPostModal.attachments.filter(
+        (_, i) => i !== idx
+      );
+      renderModal();
+      return;
+    }
+
+    const removeEditNewFileBtn = e.target.closest('[data-remove-edit-newfile]');
+    if (removeEditNewFileBtn && state.editPostModal) {
+      const idx = Number(removeEditNewFileBtn.getAttribute('data-remove-edit-newfile'));
+      state.editPostModal.newFiles = state.editPostModal.newFiles.filter(
+        (_, i) => i !== idx
+      );
+      renderModal();
+      return;
+    }
+
+    if (e.target.closest('#remove-avatar-btn')) {
+      if (state.profileView.avatarBusy) return;
+      state.profileView.avatarBusy = true;
+      renderShell();
+      try {
+        const updated = await window.DataService.updateMyProfile({ avatarUrl: null });
+        syncCurrentUserAvatar(updated?.avatarUrl ?? null);
+        showToast('Profile picture removed. Showing your major shortcut badge.');
+      } catch (err) {
+        showToast(err?.message || 'Unable to remove profile picture.', true);
+      } finally {
+        state.profileView.avatarBusy = false;
+        renderShell();
+      }
+      return;
+    }
+
     const navBtn = e.target.closest('[data-nav-section]');
     if (navBtn) {
       const section = navBtn.getAttribute('data-nav-section');
+      if (section === 'profile') {
+        await openProfile(getCurrentUserId());
+        return;
+      }
       closeChatStream();
       state.activeSection = section;
-      const nextUrl = section === 'feed' ? 'index.html' : `index.html?tab=${section}`;
-      window.history.replaceState(null, '', nextUrl);
+      const nextUrl =
+        section === 'feed'
+          ? '/index.html'
+          : section === 'clubs'
+          ? '/clubs'
+          : `/index.html?tab=${encodeURIComponent(section)}`;
+      updateBrowserUrl(nextUrl);
       renderShell();
       window.scrollTo({ top: 0 });
       if (section === 'bookmarks') {
         loadBookmarksOnly();
+      }
+      return;
+    }
+
+    const followBtn = e.target.closest('[data-toggle-follow]');
+    if (followBtn) {
+      const targetUserId = followBtn.getAttribute('data-toggle-follow');
+      const p = state.profileView.profile;
+      if (!p || p.userId !== targetUserId || state.profileView.followBusy) return;
+
+      state.profileView.followBusy = true;
+      renderShell();
+      try {
+        const res = p.isFollowing
+          ? await window.DataService.unfollowUser(targetUserId)
+          : await window.DataService.followUser(targetUserId);
+        state.profileView.profile = {
+          ...p,
+          isFollowing: Boolean(res.isFollowing),
+          stats: {
+            ...p.stats,
+            followersCount: Number(res.followersCount ?? p.stats?.followersCount ?? 0),
+          },
+        };
+        showToast(res.isFollowing ? `Following ${p.fullName}.` : `Unfollowed ${p.fullName}.`);
+      } catch (err) {
+        showToast(err?.message || 'Unable to update follow status.', true);
+      } finally {
+        state.profileView.followBusy = false;
+        renderShell();
       }
       return;
     }
@@ -1891,13 +4077,34 @@
       return;
     }
 
+    const askEditBtn = e.target.closest('[data-ask-edit-post]');
+    if (askEditBtn) {
+      const postId = askEditBtn.getAttribute('data-ask-edit-post');
+      const post = findPostById(postId);
+      if (!post) return;
+      state.editPostModal = {
+        postId,
+        content: post.content || '',
+        postType: post.postType || 'GENERAL',
+        attachments: Array.isArray(post.attachments) ? [...post.attachments] : [],
+        newFiles: [],
+        error: null,
+        submitting: false,
+      };
+      renderModal();
+      return;
+    }
+
     const askDeleteOwnBtn = e.target.closest('[data-ask-delete-own-post]');
     if (askDeleteOwnBtn) {
       const postId = askDeleteOwnBtn.getAttribute('data-ask-delete-own-post');
       const post = findPostById(postId);
-      if (!post || !isOwnPost(post)) return;
+      if (!post) return;
+      const allowed = post.clubId ? canManagePostClub(post) : isOwnPost(post);
+      if (!allowed) return;
       state.deleteOwnPostModal = {
         postId,
+        clubId: post.clubId || null,
         preview: (post.content || '').slice(0, 180),
         submitting: false,
       };
@@ -1913,8 +4120,19 @@
       try {
         await window.DataService.deletePost(modal.postId);
         removePostFromState(modal.postId);
+        if (modal.clubId && state.clubDetail.clubId === modal.clubId) {
+          const [filesRes, updatedClub] = await Promise.all([
+            window.DataService.getClubFiles(modal.clubId, { limit: 100 }),
+            window.DataService.getClub(modal.clubId),
+          ]);
+          state.clubDetail.files = filesRes.files || [];
+          state.clubDetail.club = updatedClub;
+          state.clubs = state.clubs.map((c) =>
+            c.clubId === modal.clubId ? { ...c, ...updatedClub } : c
+          );
+        }
         state.deleteOwnPostModal = null;
-        showToast('Your post has been deleted.');
+        showToast('Post deleted.');
         renderShell();
       } catch (err) {
         modal.submitting = false;
@@ -2009,7 +4227,9 @@
     const groupBtn = e.target.closest('[data-toggle-group]');
     if (groupBtn) {
       const groupId = groupBtn.getAttribute('data-toggle-group');
-      const group = state.classGroups.find((g) => g.groupId === groupId);
+      const group =
+        state.classGroups.find((g) => g.groupId === groupId) ||
+        (state.courseDetail.group?.groupId === groupId ? state.courseDetail.group : null);
       if (!group) return;
       const busyKey = `group-${groupId}`;
       if (state.busyIds.has(busyKey)) return;
@@ -2023,6 +4243,13 @@
               ? { ...g, isMember: false, membersCount: Math.max(0, (g.membersCount || 1) - 1) }
               : g
           );
+          if (state.courseDetail.group?.groupId === groupId) {
+            state.courseDetail.group = {
+              ...state.courseDetail.group,
+              isMember: false,
+              membersCount: Math.max(0, (state.courseDetail.group.membersCount || 1) - 1),
+            };
+          }
           showToast(`Left ${group.courseCode || 'class group'}.`);
         } else {
           await window.DataService.joinClassGroup(groupId);
@@ -2031,6 +4258,13 @@
               ? { ...g, isMember: true, membersCount: (g.membersCount || 0) + 1 }
               : g
           );
+          if (state.courseDetail.group?.groupId === groupId) {
+            state.courseDetail.group = {
+              ...state.courseDetail.group,
+              isMember: true,
+              membersCount: (state.courseDetail.group.membersCount || 0) + 1,
+            };
+          }
           showToast(`Joined ${group.courseCode || 'class group'}.`);
         }
       } catch (err) {
@@ -2063,7 +4297,9 @@
     const clubBtn = e.target.closest('[data-toggle-club]');
     if (clubBtn) {
       const clubId = clubBtn.getAttribute('data-toggle-club');
-      const club = state.clubs.find((c) => c.clubId === clubId);
+      const club =
+        state.clubs.find((c) => c.clubId === clubId) ||
+        (state.clubDetail.club?.clubId === clubId ? state.clubDetail.club : null);
       if (!club) return;
       const busyKey = `club-${clubId}`;
       if (state.busyIds.has(busyKey)) return;
@@ -2073,25 +4309,27 @@
         const currentStatus = club.membershipStatus || (club.isMember ? 'ACTIVE' : 'NONE');
         if (currentStatus === 'NONE') {
           await window.DataService.joinClub(clubId);
-          state.clubs = state.clubs.map((c) =>
-            c.clubId === clubId ? { ...c, membershipStatus: 'PENDING' } : c
-          );
+          const applyPending = (c) => ({ ...c, membershipStatus: 'PENDING' });
+          state.clubs = state.clubs.map((c) => (c.clubId === clubId ? applyPending(c) : c));
+          if (state.clubDetail.club?.clubId === clubId) {
+            state.clubDetail.club = applyPending(state.clubDetail.club);
+          }
           showToast(`Join request sent to ${club.name}.`);
         } else {
           await window.DataService.leaveClub(clubId);
-          state.clubs = state.clubs.map((c) =>
-            c.clubId === clubId
-              ? {
-                  ...c,
-                  isMember: false,
-                  membershipStatus: 'NONE',
-                  membersCount:
-                    currentStatus === 'ACTIVE'
-                      ? Math.max(0, (c.membersCount || 1) - 1)
-                      : c.membersCount,
-                }
-              : c
-          );
+          const applyLeft = (c) => ({
+            ...c,
+            isMember: false,
+            membershipStatus: 'NONE',
+            membersCount:
+              currentStatus === 'ACTIVE'
+                ? Math.max(0, (c.membersCount || 1) - 1)
+                : c.membersCount,
+          });
+          state.clubs = state.clubs.map((c) => (c.clubId === clubId ? applyLeft(c) : c));
+          if (state.clubDetail.club?.clubId === clubId) {
+            state.clubDetail.club = applyLeft(state.clubDetail.club);
+          }
           showToast(
             currentStatus === 'PENDING'
               ? `Canceled join request for ${club.name}.`
@@ -2110,62 +4348,37 @@
     const eventBtn = e.target.closest('[data-toggle-event]');
     if (eventBtn) {
       const eventId = eventBtn.getAttribute('data-toggle-event');
-      const ev = state.events.find((x) => x.eventId === eventId);
+      const ev =
+        state.events.find((x) => x.eventId === eventId) ||
+        state.clubDetail.events.find((x) => x.eventId === eventId);
       if (!ev) return;
       const busyKey = `event-${eventId}`;
       if (state.busyIds.has(busyKey)) return;
       state.busyIds.add(busyKey);
       renderShell();
       try {
-        const res = ev.hasRsvp
-          ? await window.DataService.cancelRsvp(eventId)
-          : await window.DataService.rsvpEvent(eventId);
-        state.events = state.events.map((item) =>
+        const res = ev.isGoing
+          ? await window.DataService.cancelEventGoing(eventId)
+          : await window.DataService.markEventGoing(eventId);
+        const updateEv = (item) =>
           item.eventId === eventId
             ? {
                 ...item,
-                hasRsvp: Boolean(res.hasRsvp),
-                rsvpCount: Number(res.rsvpCount ?? item.rsvpCount ?? 0),
+                isGoing: Boolean(res.isGoing),
+                goingCount: Number(res.goingCount ?? item.goingCount ?? 0),
               }
-            : item
+            : item;
+        state.events = state.events.map(updateEv);
+        state.clubDetail.events = state.clubDetail.events.map(updateEv);
+        showToast(
+          res.isGoing
+            ? `You're marked as Going to "${ev.title}".`
+            : `Removed from Going.`
         );
-        showToast(res.hasRsvp ? `You're going to "${ev.title}".` : `RSVP canceled.`);
       } catch (err) {
-        showToast(err?.message || 'Unable to update RSVP.', true);
+        showToast(err?.message || 'Unable to update attendance.', true);
       } finally {
         state.busyIds.delete(busyKey);
-        renderShell();
-      }
-      return;
-    }
-
-    if (e.target.closest('#submit-id-btn')) {
-      if (!state.idFile) {
-        state.idFileError = 'Please choose a JPG, PNG, or PDF of your Student ID first.';
-        renderShell();
-        return;
-      }
-      state.isSubmittingVerification = true;
-      state.idFileError = null;
-      renderShell();
-      try {
-        const uploaded = await window.ApiClient.uploadFile(state.idFile, 'verification');
-        const submitted = await window.DataService.submitVerification({
-          submittedStudentId:
-            state.user.profile?.studentId || state.user.profile?.username || 'STUDENT-ID',
-          proofDocumentUrl: uploaded.publicUrl,
-        });
-        state.verificationStatus = {
-          isVerified: false,
-          latestRequest: submitted,
-        };
-        state.idFile = null;
-        showToast('Student ID proof uploaded and submitted for review.');
-      } catch (err) {
-        state.idFileError = err?.message || 'Failed to submit verification proof.';
-        showToast(state.idFileError, true);
-      } finally {
-        state.isSubmittingVerification = false;
         renderShell();
       }
       return;
@@ -2222,31 +4435,42 @@
         showToast(err?.message || 'Failed to dismiss report.', true);
       }
       renderShell();
-      return;
-    }
-
-    const reviewVerBtn = e.target.closest('[data-review-verification]');
-    if (reviewVerBtn) {
-      const requestId = reviewVerBtn.getAttribute('data-review-verification');
-      const status = reviewVerBtn.getAttribute('data-status');
-      try {
-        await window.DataService.reviewVerification(requestId, status);
-        state.adminVerifications = state.adminVerifications.filter(
-          (v) => v.requestId !== requestId
-        );
-        showToast(
-          status === 'APPROVED' ? 'Student ID approved.' : 'Verification request rejected.'
-        );
-      } catch (err) {
-        showToast(err?.message || 'Failed to review verification.', true);
-      }
-      renderShell();
     }
   });
 
   document.addEventListener('input', (e) => {
     if (e.target.id === 'post-composer-input') {
       state.newPostContent = e.target.value;
+    }
+    if (e.target.id === 'course-post-input') {
+      state.courseDetail.newPostContent = e.target.value;
+    }
+    if (e.target.id === 'club-post-input') {
+      state.clubDetail.newPostContent = e.target.value;
+    }
+    if (e.target.id === 'edit-post-content' && state.editPostModal) {
+      state.editPostModal.content = e.target.value;
+      state.editPostModal.error = null;
+    }
+    if (e.target.id === 'course-files-search') {
+      state.courseDetail.filesSearch = e.target.value;
+      if (courseFilesTimer) clearTimeout(courseFilesTimer);
+      const groupId = state.courseDetail.groupId;
+      courseFilesTimer = setTimeout(() => {
+        if (state.activeSection === 'course_detail' && state.courseDetail.groupId === groupId) {
+          loadCourseGroupFiles(groupId);
+        }
+      }, 250);
+    }
+    if (e.target.id === 'club-files-search') {
+      state.clubDetail.filesSearch = e.target.value;
+      if (clubFilesTimer) clearTimeout(clubFilesTimer);
+      const clubId = state.clubDetail.clubId;
+      clubFilesTimer = setTimeout(() => {
+        if (state.activeSection === 'club_detail' && state.clubDetail.clubId === clubId) {
+          loadClubFiles(clubId);
+        }
+      }, 250);
     }
     if (e.target.id === 'chat-message-input') {
       state.chat.draft = e.target.value;
@@ -2261,9 +4485,12 @@
     }
   });
 
-  document.addEventListener('change', (e) => {
+  document.addEventListener('change', async (e) => {
     if (e.target.id === 'post-type-select') {
       state.newPostType = e.target.value;
+    }
+    if (e.target.id === 'club-post-type-select') {
+      state.clubDetail.newPostType = e.target.value;
     }
     if (e.target.id === 'admin-report-category' && state.adminDeleteModal) {
       state.adminDeleteModal.reasonCategory = e.target.value;
@@ -2272,25 +4499,146 @@
       state.postAttachmentFile = e.target.files?.[0] || null;
       renderShell();
     }
-    if (e.target.id === 'student-id-file') {
-      const file = e.target.files?.[0] || null;
-      state.idFileError = null;
-      if (!file) {
-        state.idFile = null;
-      } else if (!ACCEPTED_ID_TYPES.includes(file.type)) {
-        state.idFile = null;
-        state.idFileError = 'Unsupported file type. Please choose a JPG, PNG, or PDF.';
-      } else if (file.size > MAX_ID_FILE_BYTES) {
-        state.idFile = null;
-        state.idFileError = 'File exceeds the 5 MB limit.';
-      } else {
-        state.idFile = file;
+    if (e.target.id === 'course-post-files-input') {
+      const picked = Array.from(e.target.files || []);
+      if (picked.length) {
+        state.courseDetail.newPostFiles = [
+          ...state.courseDetail.newPostFiles,
+          ...picked,
+        ].slice(0, 10);
+        renderShell();
       }
+    }
+    if (e.target.id === 'club-post-files-input') {
+      const picked = Array.from(e.target.files || []);
+      if (picked.length) {
+        state.clubDetail.newPostFiles = [
+          ...state.clubDetail.newPostFiles,
+          ...picked,
+        ].slice(0, 10);
+        renderShell();
+      }
+    }
+    if (e.target.id === 'edit-post-files-input' && state.editPostModal) {
+      const picked = Array.from(e.target.files || []);
+      if (picked.length) {
+        state.editPostModal.newFiles = [
+          ...state.editPostModal.newFiles,
+          ...picked,
+        ].slice(0, 10);
+        renderModal();
+      }
+    }
+    if (e.target.id === 'chat-file-input') {
+      const picked = Array.from(e.target.files || []);
+      if (picked.length) {
+        state.chat.pendingFiles = [
+          ...(state.chat.pendingFiles || []),
+          ...picked,
+        ].slice(0, 5);
+        renderShell();
+      }
+    }
+    if (e.target.id === 'profile-avatar-input') {
+      const file = e.target.files?.[0] || null;
+      if (!file || state.profileView.avatarBusy) return;
+      if (!ACCEPTED_AVATAR_TYPES.includes((file.type || '').toLowerCase())) {
+        showToast('Please choose a JPG, PNG, WEBP, or GIF image.', true);
+        return;
+      }
+      if (file.size > MAX_AVATAR_BYTES) {
+        showToast('Profile picture must be 5 MB or smaller.', true);
+        return;
+      }
+
+      state.profileView.avatarBusy = true;
       renderShell();
+      try {
+        const uploaded = await window.ApiClient.uploadFile(file, 'avatar');
+        const updated = await window.DataService.updateMyProfile({
+          avatarUrl: uploaded.publicUrl,
+        });
+        syncCurrentUserAvatar(updated?.avatarUrl || uploaded.publicUrl);
+        showToast('Profile picture updated across Almaarefa Network!');
+      } catch (err) {
+        showToast(err?.message || 'Unable to upload profile picture.', true);
+      } finally {
+        state.profileView.avatarBusy = false;
+        renderShell();
+      }
     }
   });
 
   document.addEventListener('submit', async (e) => {
+    if (e.target.id === 'edit-post-modal-form') {
+      e.preventDefault();
+      const modal = state.editPostModal;
+      if (!modal || modal.submitting) return;
+      const content = (
+        document.getElementById('edit-post-content')?.value ||
+        modal.content ||
+        ''
+      ).trim();
+      if (!content) {
+        modal.error = 'Post content cannot be empty.';
+        renderModal();
+        return;
+      }
+
+      modal.submitting = true;
+      modal.error = null;
+      renderModal();
+      try {
+        const nextAttachments = [...modal.attachments];
+        for (const file of modal.newFiles) {
+          const uploaded = await window.ApiClient.uploadFile(file, 'attachment');
+          nextAttachments.push({
+            type: (uploaded.fileType || file.type || '').startsWith('image/')
+              ? 'IMAGE'
+              : 'DOCUMENT',
+            url: uploaded.publicUrl,
+            name: uploaded.fileName,
+            mimeType: uploaded.fileType,
+            sizeBytes: uploaded.sizeBytes,
+          });
+        }
+
+        const updated = await window.DataService.updatePost(modal.postId, {
+          content,
+          attachments: nextAttachments,
+        });
+        syncPostInLists(modal.postId, () => updated);
+
+        if (updated.clubId && state.clubDetail.clubId === updated.clubId) {
+          const [filesRes, updatedClub] = await Promise.all([
+            window.DataService.getClubFiles(updated.clubId, { limit: 100 }),
+            window.DataService.getClub(updated.clubId),
+          ]);
+          state.clubDetail.files = filesRes.files || [];
+          state.clubDetail.club = updatedClub;
+        } else if (
+          updated.classGroupId &&
+          state.courseDetail.groupId === updated.classGroupId
+        ) {
+          const [filesRes, updatedGroup] = await Promise.all([
+            window.DataService.getClassGroupFiles(updated.classGroupId, { limit: 100 }),
+            window.DataService.getClassGroup(updated.classGroupId),
+          ]);
+          state.courseDetail.files = filesRes.files || [];
+          state.courseDetail.group = updatedGroup;
+        }
+
+        state.editPostModal = null;
+        showToast('Post updated.');
+        renderShell();
+      } catch (err) {
+        modal.submitting = false;
+        modal.error = err?.message || 'Unable to update post.';
+        renderModal();
+      }
+      return;
+    }
+
     if (e.target.id === 'admin-report-delete-form') {
       e.preventDefault();
       const modal = state.adminDeleteModal;
@@ -2360,7 +4708,13 @@
       e.preventDefault();
       const inputEl = document.getElementById('chat-message-input');
       const text = (inputEl?.value ?? state.chat.draft ?? '').trim();
-      if (!text || state.chat.sending || !state.chat.roomType || !state.chat.roomId) {
+      const pendingFiles = state.chat.pendingFiles || [];
+      if (
+        (!text && pendingFiles.length === 0) ||
+        state.chat.sending ||
+        !state.chat.roomType ||
+        !state.chat.roomId
+      ) {
         return;
       }
 
@@ -2369,20 +4723,48 @@
       if (sendBtn) sendBtn.disabled = true;
 
       try {
+        const attachments = [];
+        for (const file of pendingFiles) {
+          const uploadCategory =
+            state.chat.roomType === 'club' ? 'club_chat' : 'attachment';
+          const extraBody =
+            state.chat.roomType === 'club'
+              ? { clubId: state.chat.roomId }
+              : {};
+          const uploaded = await window.ApiClient.uploadFile(
+            file,
+            uploadCategory,
+            extraBody
+          );
+          attachments.push({
+            type: (uploaded.fileType || file.type || '').startsWith('image/')
+              ? 'IMAGE'
+              : 'DOCUMENT',
+            url: uploaded.publicUrl,
+            name: uploaded.fileName,
+            mimeType: uploaded.fileType,
+            sizeBytes: uploaded.sizeBytes,
+            uploadId: uploaded.uploadId,
+          });
+        }
+
         const created = await window.DataService.sendChatMessage(
           state.chat.roomType,
           state.chat.roomId,
-          text
+          text,
+          attachments
         );
         state.chat.draft = '';
+        state.chat.pendingFiles = [];
         if (inputEl) inputEl.value = '';
+        renderShell();
         appendChatMessage(created);
       } catch (err) {
         showToast(err?.message || 'Failed to send message.', true);
       } finally {
         state.chat.sending = false;
         if (sendBtn) sendBtn.disabled = false;
-        inputEl?.focus();
+        document.getElementById('chat-message-input')?.focus();
       }
       return;
     }
@@ -2471,6 +4853,152 @@
       return;
     }
 
+    if (e.target.id === 'course-post-composer-form') {
+      e.preventDefault();
+      const cd = state.courseDetail;
+      if (!cd.groupId || cd.isPublishing) return;
+
+      const rawContent = (cd.newPostContent || '').trim();
+      const hasFiles = cd.newPostFiles.length > 0;
+      if (!rawContent && !hasFiles) {
+        showToast('Write a message or attach a file before posting.', true);
+        return;
+      }
+      const content =
+        rawContent ||
+        `Shared ${pluralize(cd.newPostFiles.length, 'study file')}: ${cd.newPostFiles
+          .map((f) => f.name)
+          .join(', ')}`;
+
+      cd.isPublishing = true;
+      renderShell();
+      try {
+        const attachments = [];
+        for (const file of cd.newPostFiles) {
+          const uploaded = await window.ApiClient.uploadFile(file, 'attachment');
+          attachments.push({
+            type: (uploaded.fileType || file.type || '').startsWith('image/')
+              ? 'IMAGE'
+              : 'DOCUMENT',
+            url: uploaded.publicUrl,
+            name: uploaded.fileName,
+            mimeType: uploaded.fileType,
+            sizeBytes: uploaded.sizeBytes,
+          });
+        }
+
+        const created = await window.DataService.createPost({
+          postType: 'ACADEMIC',
+          classGroupId: cd.groupId,
+          content,
+          attachments,
+        });
+
+        cd.posts = [created, ...cd.posts];
+        cd.newPostContent = '';
+        cd.newPostFiles = [];
+
+        const [filesRes, updatedGroup] = await Promise.all([
+          window.DataService.getClassGroupFiles(cd.groupId, {
+            search: cd.filesSearch || undefined,
+            type: cd.filesType || 'all',
+            limit: 100,
+          }),
+          window.DataService.getClassGroup(cd.groupId),
+        ]);
+        cd.files = filesRes.files || [];
+        cd.group = updatedGroup;
+        state.classGroups = state.classGroups.map((g) =>
+          g.groupId === cd.groupId ? { ...g, ...updatedGroup } : g
+        );
+
+        showToast(
+          attachments.length
+            ? 'Post & files shared with the course group!'
+            : 'Posted to the course group!'
+        );
+      } catch (err) {
+        showToast(err?.message || 'Failed to publish course post.', true);
+      } finally {
+        cd.isPublishing = false;
+        renderShell();
+      }
+      return;
+    }
+
+    if (e.target.id === 'club-post-composer-form') {
+      e.preventDefault();
+      const cd = state.clubDetail;
+      if (!cd.clubId || cd.isPublishing) return;
+
+      const rawContent = (cd.newPostContent || '').trim();
+      const hasFiles = cd.newPostFiles.length > 0;
+      if (!rawContent && !hasFiles) {
+        showToast('Write a message or attach a file before posting.', true);
+        return;
+      }
+      const content =
+        rawContent ||
+        `Shared ${pluralize(cd.newPostFiles.length, 'club file')}: ${cd.newPostFiles
+          .map((f) => f.name)
+          .join(', ')}`;
+
+      cd.isPublishing = true;
+      renderShell();
+      try {
+        const attachments = [];
+        for (const file of cd.newPostFiles) {
+          const uploaded = await window.ApiClient.uploadFile(file, 'attachment');
+          attachments.push({
+            type: (uploaded.fileType || file.type || '').startsWith('image/')
+              ? 'IMAGE'
+              : 'DOCUMENT',
+            url: uploaded.publicUrl,
+            name: uploaded.fileName,
+            mimeType: uploaded.fileType,
+            sizeBytes: uploaded.sizeBytes,
+          });
+        }
+
+        const created = await window.DataService.createPost({
+          postType: cd.newPostType || 'CLUB_EVENT',
+          clubId: cd.clubId,
+          content,
+          attachments,
+        });
+
+        cd.posts = [created, ...cd.posts];
+        cd.newPostContent = '';
+        cd.newPostFiles = [];
+
+        const [filesRes, updatedClub] = await Promise.all([
+          window.DataService.getClubFiles(cd.clubId, {
+            search: cd.filesSearch || undefined,
+            type: cd.filesType || 'all',
+            limit: 100,
+          }),
+          window.DataService.getClub(cd.clubId),
+        ]);
+        cd.files = filesRes.files || [];
+        cd.club = updatedClub;
+        state.clubs = state.clubs.map((c) =>
+          c.clubId === cd.clubId ? { ...c, ...updatedClub } : c
+        );
+
+        showToast(
+          attachments.length
+            ? 'Club post & files published!'
+            : 'Club post published!'
+        );
+      } catch (err) {
+        showToast(err?.message || 'Failed to publish club post.', true);
+      } finally {
+        cd.isPublishing = false;
+        renderShell();
+      }
+      return;
+    }
+
     if (e.target.id === 'post-composer-form') {
       e.preventDefault();
       const content = (state.newPostContent || '').trim();
@@ -2487,11 +5015,12 @@
           );
           attachments = [
             {
-              type: state.postAttachmentFile.type.startsWith('image/')
+              type: (uploaded.fileType || state.postAttachmentFile.type || '').startsWith('image/')
                 ? 'IMAGE'
                 : 'DOCUMENT',
               url: uploaded.publicUrl,
               name: uploaded.fileName,
+              mimeType: uploaded.fileType,
               sizeBytes: uploaded.sizeBytes,
             },
           ];

@@ -18,7 +18,6 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
   let leaderAccessToken = '';
   let sarahAccessToken = '';
 
-  let verificationRequestId = '';
   let createdClubRequestId = '';
   let approvedClubId = '';
   let clubJoinRequestId = '';
@@ -26,7 +25,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
   let createdPostId = '';
   let createdCommentId = '';
   let createdReportId = '';
-  let uploadedVerificationUrl = '';
+  let registeredDevOtp = '';
 
   beforeAll(async () => {
     process.env.NODE_ENV = 'test';
@@ -95,7 +94,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       );
     });
 
-    it('Registers a new student with @student.um.edu.sa email and returns 201 Created matching contract', async () => {
+    it('Registers a new student with @student.um.edu.sa email and requires Email OTP verification', async () => {
       const res = await request(app).post('/api/v1/auth/register').send({
         universityEmail: 's123456@student.um.edu.sa',
         password: 'StrongPassword123!',
@@ -111,6 +110,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         role: 'STUDENT',
         emailVerified: false,
         isVerified: false,
+        requiresOtpVerification: true,
         profile: {
           fullName: 'Turki Al-Harbi',
           studentId: '202110234',
@@ -118,7 +118,38 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         },
       });
       registeredUserId = res.body.data.userId;
+      registeredDevOtp = res.body.data.devOtpCode;
       expect(registeredUserId).toBeTruthy();
+      expect(registeredDevOtp).toBeTruthy();
+
+      // Cannot log in before verifying Email OTP
+      const blockedLogin = await request(app).post('/api/v1/auth/login').send({
+        universityEmail: 's123456@student.um.edu.sa',
+        password: 'StrongPassword123!',
+      });
+      expect(blockedLogin.status).toBe(403);
+      expect(blockedLogin.body.error.code).toBe('EMAIL_NOT_CONFIRMED');
+
+      // Resend OTP works and produces a fresh code
+      const resendRes = await request(app).post('/api/v1/auth/resend-otp').send({
+        universityEmail: 's123456@student.um.edu.sa',
+      });
+      expect(resendRes.status).toBe(200);
+      expect(resendRes.body.data.sent).toBe(true);
+      registeredDevOtp = resendRes.body.data.devOtpCode;
+
+      // Verify Email OTP activates and verifies student
+      const verifyRes = await request(app).post('/api/v1/auth/verify-otp').send({
+        universityEmail: 's123456@student.um.edu.sa',
+        token: registeredDevOtp,
+      });
+      expect(verifyRes.status).toBe(200);
+      expect(verifyRes.body.data.accessToken).toBeTruthy();
+      expect(verifyRes.body.data.user).toMatchObject({
+        userId: registeredUserId,
+        emailVerified: true,
+        isVerified: true,
+      });
     });
 
     it('Rejects duplicate email or studentId with 409 Conflict', async () => {
@@ -161,7 +192,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         userId: registeredUserId,
         email: 's123456@student.um.edu.sa',
         role: 'STUDENT',
-        isVerified: false,
+        isVerified: true,
         profile: {
           fullName: 'Turki Al-Harbi',
           username: 's123456',
@@ -215,13 +246,69 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       expect(res.body.data.userId).toBe(registeredUserId);
       expect(res.body.data.profile.fullName).toBe('Turki Al-Harbi');
     });
+
+    it('Supports Forgot Password & Reset Password flow (/forgot-password & /reset-password)', async () => {
+      const forgotRes = await request(app)
+        .post('/api/v1/auth/forgot-password')
+        .send({ universityEmail: 's123456@student.um.edu.sa' });
+      expect(forgotRes.status).toBe(200);
+      expect(forgotRes.body.data.sent).toBe(true);
+      const resetToken = forgotRes.body.data.devResetToken;
+      expect(resetToken).toBeTruthy();
+
+      const resetRes = await request(app)
+        .post('/api/v1/auth/reset-password')
+        .send({
+          token: resetToken,
+          newPassword: 'UpdatedPassword123!',
+        });
+      expect(resetRes.status).toBe(200);
+      expect(resetRes.body.data.passwordUpdated).toBe(true);
+
+      // Login with new password succeeds; old password fails
+      const oldLogin = await request(app).post('/api/v1/auth/login').send({
+        universityEmail: 's123456@student.um.edu.sa',
+        password: 'StrongPassword123!',
+      });
+      expect(oldLogin.status).toBe(401);
+
+      const newLogin = await request(app).post('/api/v1/auth/login').send({
+        universityEmail: 's123456@student.um.edu.sa',
+        password: 'UpdatedPassword123!',
+      });
+      expect(newLogin.status).toBe(200);
+      studentAccessToken = newLogin.body.data.accessToken;
+      studentRefreshToken = newLogin.body.data.refreshToken;
+
+      // Restore original password for downstream tests
+      const forgot2 = await request(app)
+        .post('/api/v1/auth/forgot-password')
+        .send({ universityEmail: 's123456@student.um.edu.sa' });
+      await request(app).post('/api/v1/auth/reset-password').send({
+        token: forgot2.body.data.devResetToken,
+        newPassword: 'StrongPassword123!',
+      });
+      const restoredLogin = await request(app).post('/api/v1/auth/login').send({
+        universityEmail: 's123456@student.um.edu.sa',
+        password: 'StrongPassword123!',
+      });
+      studentAccessToken = restoredLogin.body.data.accessToken;
+      studentRefreshToken = restoredLogin.body.data.refreshToken;
+    });
   });
 
   // ==========================================================================
-  // 3. STUDENT PROFILE & VERIFICATION
+  // 3. STUDENT PROFILE, FOLLOW GRAPH, SEARCH & REMOVAL OF MANUAL VERIFICATION
   // ==========================================================================
-  describe('3. Student Profile & Verification (/api/v1/profiles, /api/v1/verification)', () => {
-    it('Fetches public student profile via GET /api/v1/profiles/:userId', async () => {
+  describe('3. Student Profile, Search & Follow System (/api/v1/profiles)', () => {
+    it('Removes manual Student ID verification endpoints (/api/v1/verification/* returns 404)', async () => {
+      const res = await request(app)
+        .get('/api/v1/verification/status')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(res.status).toBe(404);
+    });
+
+    it('Fetches public student profile with live stats via GET /api/v1/profiles/:userId', async () => {
       const res = await request(app)
         .get(`/api/v1/profiles/${registeredUserId}`)
         .set('Authorization', `Bearer ${studentAccessToken}`);
@@ -237,7 +324,13 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
           name: 'Computer Science',
           code: 'CS',
         },
-        isVerified: false,
+        isVerified: true,
+        isSelf: true,
+        stats: {
+          postsCount: 0,
+          followersCount: 0,
+          followingCount: 0,
+        },
       });
     });
 
@@ -263,44 +356,52 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       });
     });
 
-    it('Submits student verification proof via POST /api/v1/verification/submit', async () => {
+    it('Searches student profiles live via GET /api/v1/profiles/search', async () => {
       const res = await request(app)
-        .post('/api/v1/verification/submit')
-        .set('Authorization', `Bearer ${studentAccessToken}`)
-        .send({
-          submittedStudentId: '202110234',
-          proofDocumentUrl:
-            'https://storage.almaarefa.edu/proofs/proof-uuid.jpg',
-        });
-
-      expect(res.status).toBe(201);
-      expect(res.body.success).toBe(true);
-      expect(res.body.data).toMatchObject({
-        status: 'PENDING',
-        submittedStudentId: '202110234',
-      });
-      verificationRequestId = res.body.data.requestId;
-      expect(verificationRequestId).toBeTruthy();
-    });
-
-    it('Admin approves student verification request and marks student as verified', async () => {
-      const res = await request(app)
-        .patch(`/api/v1/admin/verifications/${verificationRequestId}`)
-        .set('Authorization', `Bearer ${adminAccessToken}`)
-        .send({
-          status: 'APPROVED',
-          reviewerNote: 'Valid Almaarefa University ID verified.',
-        });
+        .get('/api/v1/profiles/search?q=Sarah')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
 
       expect(res.status).toBe(200);
-      expect(res.body.data.status).toBe('APPROVED');
+      expect(res.body.success).toBe(true);
+      expect(res.body.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            fullName: 'Sarah Al-Ghamdi',
+            username: 'sarah_g',
+          }),
+        ])
+      );
+    });
 
-      const statusRes = await request(app)
-        .get('/api/v1/verification/status')
+    it('Follows and unfollows another student and rejects self-follow', async () => {
+      const selfFollow = await request(app)
+        .post(`/api/v1/profiles/${registeredUserId}/follow`)
         .set('Authorization', `Bearer ${studentAccessToken}`);
-      expect(statusRes.status).toBe(200);
-      expect(statusRes.body.data.isVerified).toBe(true);
-      expect(statusRes.body.data.latestRequest.status).toBe('APPROVED');
+      expect(selfFollow.status).toBe(400);
+
+      const sarahProfileBefore = await request(app)
+        .get(`/api/v1/profiles/${SEED_IDS.userSarah}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      const initialFollowers = sarahProfileBefore.body.data.stats.followersCount;
+
+      const followRes = await request(app)
+        .post(`/api/v1/profiles/${SEED_IDS.userSarah}/follow`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(followRes.status).toBe(200);
+      expect(followRes.body.data.isFollowing).toBe(true);
+      expect(followRes.body.data.followersCount).toBe(initialFollowers + 1);
+
+      const myProfileAfter = await request(app)
+        .get(`/api/v1/profiles/${registeredUserId}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(myProfileAfter.body.data.stats.followingCount).toBe(1);
+
+      const unfollowRes = await request(app)
+        .delete(`/api/v1/profiles/${SEED_IDS.userSarah}/follow`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(unfollowRes.status).toBe(200);
+      expect(unfollowRes.body.data.isFollowing).toBe(false);
+      expect(unfollowRes.body.data.followersCount).toBe(initialFollowers);
     });
   });
 
@@ -446,7 +547,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       expect(approveJoinRes.body.data.status).toBe('APPROVED');
     });
 
-    it('Publishes a campus event, fetches calendar feed, and toggles student RSVP', async () => {
+    it('Publishes a campus event, fetches calendar feed, and toggles student Going status', async () => {
       const createEvRes = await request(app)
         .post('/api/v1/events')
         .set('Authorization', `Bearer ${leaderAccessToken}`)
@@ -462,15 +563,15 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       expect(createEvRes.status).toBe(201);
       createdEventId = createEvRes.body.data.eventId;
 
-      const rsvpRes = await request(app)
-        .post(`/api/v1/events/${createdEventId}/rsvp`)
+      const goingRes = await request(app)
+        .post(`/api/v1/events/${createdEventId}/going`)
         .set('Authorization', `Bearer ${studentAccessToken}`);
 
-      expect(rsvpRes.status).toBe(200);
-      expect(rsvpRes.body.data).toMatchObject({
+      expect(goingRes.status).toBe(200);
+      expect(goingRes.body.data).toMatchObject({
         eventId: createdEventId,
-        hasRsvp: true,
-        rsvpCount: 1,
+        isGoing: true,
+        goingCount: 1,
       });
 
       const eventsRes = await request(app)
@@ -492,8 +593,8 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
           expect.objectContaining({
             eventId: createdEventId,
             title: 'Campus Hackathon 2026 Kickoff',
-            hasRsvp: true,
-            rsvpCount: 1,
+            isGoing: true,
+            goingCount: 1,
           }),
         ])
       );
@@ -723,30 +824,29 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       expect(res.body.error.code).toBe('VALIDATION_FAILED');
     });
 
-    it('Generates a presigned upload ticket and accepts binary PUT upload', async () => {
+    it('Generates a presigned upload ticket for a PDF and accepts binary PUT upload', async () => {
       const ticketRes = await request(app)
         .post('/api/v1/uploads/presigned-url')
         .set('Authorization', `Bearer ${studentAccessToken}`)
         .send({
-          fileName: 'student-id.jpg',
-          fileType: 'image/jpeg',
-          category: 'verification',
+          fileName: 'lecture-slides.pdf',
+          fileType: 'application/octet-stream',
+          category: 'attachment',
           sizeBytes: 1024,
         });
 
       expect(ticketRes.status).toBe(201);
       expect(ticketRes.body.data.uploadId).toBeTruthy();
       expect(ticketRes.body.data.uploadUrl).toContain('/api/v1/uploads/put/');
-      expect(ticketRes.body.data.publicUrl).toContain('/uploads/verification/');
+      expect(ticketRes.body.data.publicUrl).toContain('/uploads/attachment/');
+      expect(ticketRes.body.data.fileType).toBe('application/pdf');
 
-      const uploadId = ticketRes.body.data.uploadId;
       const signedPutUrl = new URL(ticketRes.body.data.uploadUrl);
-      uploadedVerificationUrl = new URL(ticketRes.body.data.publicUrl).pathname;
 
       const putRes = await request(app)
         .put(`${signedPutUrl.pathname}${signedPutUrl.search}`)
-        .set('Content-Type', 'image/jpeg')
-        .send(Buffer.from('fake-jpeg-binary-content'));
+        .set('Content-Type', 'application/pdf')
+        .send(Buffer.from('%PDF-1.4 sample-pdf-content'));
 
       expect(putRes.status).toBe(200);
       expect(putRes.body.data.sizeBytes).toBeGreaterThan(0);
@@ -754,7 +854,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       // Reusing the same uploadId is blocked (409)
       const dupPutRes = await request(app)
         .put(`${signedPutUrl.pathname}${signedPutUrl.search}`)
-        .set('Content-Type', 'image/jpeg')
+        .set('Content-Type', 'application/pdf')
         .send(Buffer.from('overwrite-attempt'));
       expect(dupPutRes.status).toBe(409);
     });
@@ -765,7 +865,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         .set('Authorization', `Bearer ${studentAccessToken}`);
 
       expect(notifRes.status).toBe(200);
-      expect(notifRes.body.data.length).toBeGreaterThanOrEqual(2);
+      expect(notifRes.body.data.length).toBeGreaterThanOrEqual(1);
 
       const prefsRes = await request(app)
         .patch('/api/v1/notifications/preferences')
@@ -899,31 +999,6 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       expect(res.body.data.status).toBe('running');
     });
 
-    it('Protects verification documents behind auth and ownership/ADMIN checks', async () => {
-      const staticBlock = await request(app).get(
-        '/uploads/verification/anything.jpg'
-      );
-      expect(staticBlock.status).toBe(403);
-
-      const unauthGet = await request(app).get(uploadedVerificationUrl);
-      expect(unauthGet.status).toBe(401);
-
-      const otherStudentGet = await request(app)
-        .get(uploadedVerificationUrl)
-        .set('Authorization', `Bearer ${sarahAccessToken}`);
-      expect(otherStudentGet.status).toBe(403);
-
-      const ownerGet = await request(app)
-        .get(uploadedVerificationUrl)
-        .set('Authorization', `Bearer ${studentAccessToken}`);
-      expect(ownerGet.status).toBe(200);
-
-      const adminGet = await request(app)
-        .get(uploadedVerificationUrl)
-        .set('Authorization', `Bearer ${adminAccessToken}`);
-      expect(adminGet.status).toBe(200);
-    });
-
     it('Rejects presigned PUT with missing signature (401) or mismatched Content-Type (422)', async () => {
       const ticketRes = await request(app)
         .post('/api/v1/uploads/presigned-url')
@@ -1015,10 +1090,10 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         .set('Authorization', `Bearer ${studentAccessToken}`);
       expect(badYear.status).toBe(422);
 
-      const unknownRsvpDel = await request(app)
-        .delete('/api/v1/events/00000000-0000-4000-8000-000000000999/rsvp')
+      const unknownGoingDel = await request(app)
+        .delete('/api/v1/events/00000000-0000-4000-8000-000000000999/going')
         .set('Authorization', `Bearer ${studentAccessToken}`);
-      expect(unknownRsvpDel.status).toBe(404);
+      expect(unknownGoingDel.status).toBe(404);
 
       const unknownClubReqs = await request(app)
         .get('/api/v1/clubs/00000000-0000-4000-8000-000000000999/join-requests')
@@ -1450,6 +1525,561 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
             classGroupId: SEED_IDS.classGroupCs312,
           }),
         ])
+      );
+    });
+  });
+
+  // ==========================================================================
+  // 13. COURSE GROUP FILES SHORTCUT & PROFILE POSTS FEED
+  // ==========================================================================
+  describe('13. Course Group Files Shortcut & User Profile Posts', () => {
+    it('Lists aggregated PDFs/files for a course group via GET /api/v1/class-groups/:groupId/files', async () => {
+      const filesRes = await request(app)
+        .get(`/api/v1/class-groups/${SEED_IDS.classGroupCs312}/files?type=pdf`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+
+      expect(filesRes.status).toBe(200);
+      expect(filesRes.body.success).toBe(true);
+      expect(filesRes.body.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            fileName: 'Lecture4_Summary.pdf',
+            mimeType: 'application/pdf',
+            attachmentType: 'DOCUMENT',
+          }),
+          expect.objectContaining({
+            fileName: 'CS312_Syllabus.pdf',
+            mimeType: 'application/pdf',
+          }),
+        ])
+      );
+
+      const searchFilesRes = await request(app)
+        .get(`/api/v1/class-groups/${SEED_IDS.classGroupCs312}/files?search=Lecture4`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(searchFilesRes.status).toBe(200);
+      expect(searchFilesRes.body.data.length).toBe(1);
+      expect(searchFilesRes.body.data[0].fileName).toBe('Lecture4_Summary.pdf');
+
+      const groupRes = await request(app)
+        .get(`/api/v1/class-groups/${SEED_IDS.classGroupCs312}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(groupRes.status).toBe(200);
+      expect(groupRes.body.data.filesCount).toBeGreaterThanOrEqual(2);
+    });
+
+    it('Returns a user own posts and accurate post count on GET /api/v1/profiles/:userId/posts', async () => {
+      const postsRes = await request(app)
+        .get(`/api/v1/profiles/${registeredUserId}/posts`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+
+      expect(postsRes.status).toBe(200);
+      expect(postsRes.body.success).toBe(true);
+      expect(postsRes.body.data.length).toBeGreaterThanOrEqual(1);
+      expect(
+        postsRes.body.data.every((p: any) => p.author.userId === registeredUserId)
+      ).toBe(true);
+
+      const profileRes = await request(app)
+        .get(`/api/v1/profiles/${registeredUserId}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(profileRes.status).toBe(200);
+      expect(profileRes.body.data.stats.postsCount).toBe(
+        postsRes.body.meta.totalCount
+      );
+    });
+  });
+
+  // =========================================================================
+  // 14. Club Admin Posting RBAC, Club Files Shortcut & Major Shortcut Avatars
+  // =========================================================================
+  describe('14. Club Admin Posting RBAC, Club Files Shortcut & Major Shortcut Avatars', () => {
+    let clubPdfPostId: string;
+    let uploadedPdfUrl: string;
+
+    it('blocks regular club member from creating a club post (403)', async () => {
+      const res = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          postType: 'CLUB_EVENT',
+          clubId: SEED_IDS.clubAi,
+          content: 'Unauthorized member post attempt inside AI club.',
+        });
+
+      expect(res.status).toBe(403);
+    });
+
+    it('allows club leader to upload a PDF and publish a club post, visible to members and Club Files', async () => {
+      const presignRes = await request(app)
+        .post('/api/v1/uploads/presigned-url')
+        .set('Authorization', `Bearer ${leaderAccessToken}`)
+        .send({
+          fileName: 'ai-club-workshop-slides.pdf',
+          fileType: 'application/pdf',
+          sizeBytes: 1024,
+          category: 'attachment',
+        });
+
+      expect(presignRes.status).toBe(201);
+      const { uploadUrl, fileUrl } = presignRes.body.data;
+      expect(uploadUrl).toBeTruthy();
+      expect(fileUrl).toBeTruthy();
+      uploadedPdfUrl = fileUrl;
+
+      const parsedUploadUrl = new URL(uploadUrl);
+      const uploadRes = await request(app)
+        .put(`${parsedUploadUrl.pathname}${parsedUploadUrl.search}`)
+        .set('Content-Type', 'application/pdf')
+        .send(Buffer.from('%PDF-1.4\n%Almaarefa Club Test PDF\n%%EOF'));
+
+      expect(uploadRes.status).toBe(200);
+
+      const postRes = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${leaderAccessToken}`)
+        .send({
+          postType: 'CLUB_EVENT',
+          clubId: SEED_IDS.clubAi,
+          content: 'AI Club Workshop materials attached as PDF.',
+          attachments: [
+            {
+              type: 'DOCUMENT',
+              url: uploadedPdfUrl,
+              name: 'ai-club-workshop-slides.pdf',
+              mimeType: 'application/pdf',
+              sizeBytes: 1024,
+            },
+          ],
+        });
+
+      expect(postRes.status).toBe(201);
+      clubPdfPostId = postRes.body.data.postId;
+      expect(postRes.body.data.author.departmentCode).toBe('CS');
+      expect(postRes.body.data.attachments).toHaveLength(1);
+      expect(postRes.body.data.attachments[0].name).toBe(
+        'ai-club-workshop-slides.pdf'
+      );
+
+      // Regular club member can view the club feed, like, and comment
+      const feedRes = await request(app)
+        .get(`/api/v1/posts?clubId=${SEED_IDS.clubAi}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(feedRes.status).toBe(200);
+      const foundPost = feedRes.body.data.find(
+        (p: { postId: string }) => p.postId === clubPdfPostId
+      );
+      expect(foundPost).toBeDefined();
+      expect(foundPost.author.departmentCode).toBe('CS');
+
+      const likeRes = await request(app)
+        .post(`/api/v1/posts/${clubPdfPostId}/reactions`)
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ reactionType: 'LIKE' });
+      expect(likeRes.status).toBe(200);
+
+      const commentRes = await request(app)
+        .post(`/api/v1/posts/${clubPdfPostId}/comments`)
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ content: 'Thanks for sharing the workshop PDF!' });
+      expect(commentRes.status).toBe(201);
+      expect(commentRes.body.data.author.departmentCode).toBe('CS');
+
+      // Club detail reports canManage and filesCount
+      const studentClubRes = await request(app)
+        .get(`/api/v1/clubs/${SEED_IDS.clubAi}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(studentClubRes.status).toBe(200);
+      expect(studentClubRes.body.data.canManage).toBe(false);
+      expect(studentClubRes.body.data.filesCount).toBeGreaterThanOrEqual(1);
+
+      const leaderClubRes = await request(app)
+        .get(`/api/v1/clubs/${SEED_IDS.clubAi}`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`);
+      expect(leaderClubRes.status).toBe(200);
+      expect(leaderClubRes.body.data.canManage).toBe(true);
+
+      // Club Files shortcut filters and returns the uploaded PDF
+      const filesRes = await request(app)
+        .get(
+          `/api/v1/clubs/${SEED_IDS.clubAi}/files?type=pdf&search=workshop`
+        )
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(filesRes.status).toBe(200);
+      const foundFile = filesRes.body.data.find(
+        (f: { fileName: string }) => f.fileName === 'ai-club-workshop-slides.pdf'
+      );
+      expect(foundFile).toBeDefined();
+      expect(foundFile.fileUrl).toBe(uploadedPdfUrl);
+      expect(foundFile.uploader.departmentCode).toBe('CS');
+    });
+
+    it('enforces club post edit/delete RBAC (403 for regular member, 200 for leader and platform admin)', async () => {
+      const forbiddenPatch = await request(app)
+        .patch(`/api/v1/posts/${clubPdfPostId}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ content: 'Member should not be able to edit club post.' });
+      expect(forbiddenPatch.status).toBe(403);
+
+      const forbiddenDelete = await request(app)
+        .delete(`/api/v1/posts/${clubPdfPostId}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(forbiddenDelete.status).toBe(403);
+
+      const leaderPatch = await request(app)
+        .patch(`/api/v1/posts/${clubPdfPostId}`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`)
+        .send({ content: 'Updated AI Club Workshop materials attached as PDF.' });
+      expect(leaderPatch.status).toBe(200);
+      expect(leaderPatch.body.data.content).toContain('Updated AI Club');
+
+      // Create & delete a temporary club post as club leader
+      const tempLeaderPost = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${leaderAccessToken}`)
+        .send({
+          postType: 'CLUB_EVENT',
+          clubId: SEED_IDS.clubAi,
+          content: 'Temporary club post for leader delete check.',
+        });
+      expect(tempLeaderPost.status).toBe(201);
+
+      const leaderDelete = await request(app)
+        .delete(`/api/v1/posts/${tempLeaderPost.body.data.postId}`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`);
+      expect(leaderDelete.status).toBe(200);
+      expect(leaderDelete.body.data).toEqual({
+        postId: tempLeaderPost.body.data.postId,
+        deleted: true,
+      });
+
+      // Platform ADMIN can also create and delete club posts directly
+      const adminPost = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({
+          postType: 'CLUB_EVENT',
+          clubId: SEED_IDS.clubAi,
+          content: 'Platform admin announcement in AI club.',
+        });
+      expect(adminPost.status).toBe(201);
+
+      const adminDelete = await request(app)
+        .delete(`/api/v1/posts/${adminPost.body.data.postId}`)
+        .set('Authorization', `Bearer ${adminAccessToken}`);
+      expect(adminDelete.status).toBe(200);
+      expect(adminDelete.body.data.deleted).toBe(true);
+    });
+
+    it('clears default avatar placeholders, exposes departmentCode everywhere, and supports profile picture override/removal', async () => {
+      // Seeded users default to avatarUrl = null and departmentCode = 'CS'
+      const meRes = await request(app)
+        .get('/api/v1/auth/me')
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(meRes.status).toBe(200);
+      expect(meRes.body.data.profile.avatarUrl).toBeNull();
+      expect(meRes.body.data.profile.departmentCode).toBe('CS');
+
+      const publicProfileRes = await request(app)
+        .get(`/api/v1/profiles/${SEED_IDS.userSarah}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(publicProfileRes.status).toBe(200);
+      expect(publicProfileRes.body.data.avatarUrl).toBeNull();
+      expect(publicProfileRes.body.data.departmentCode).toBe('CS');
+
+      const searchRes = await request(app)
+        .get('/api/v1/profiles/search?q=Sarah')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(searchRes.status).toBe(200);
+      const sarahResult = searchRes.body.data.find(
+        (u: { userId: string }) => u.userId === SEED_IDS.userSarah
+      );
+      expect(sarahResult).toBeDefined();
+      expect(sarahResult.avatarUrl).toBeNull();
+      expect(sarahResult.departmentCode).toBe('CS');
+
+      const commentsRes = await request(app)
+        .get(`/api/v1/posts/${clubPdfPostId}/comments`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(commentsRes.status).toBe(200);
+      expect(commentsRes.body.data[0].author.departmentCode).toBe('CS');
+
+      const clubMembersRes = await request(app)
+        .get(`/api/v1/clubs/${SEED_IDS.clubAi}/members`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(clubMembersRes.status).toBe(200);
+      expect(clubMembersRes.body.data[0].departmentCode).toBe('CS');
+
+      const groupMembersRes = await request(app)
+        .get(`/api/v1/class-groups/${SEED_IDS.classGroupCs312}/members`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(groupMembersRes.status).toBe(200);
+      expect(groupMembersRes.body.data[0].departmentCode).toBe('CS');
+
+      // Custom avatar upload overrides null, and setting null restores major badge fallback
+      const customAvatarUrl = 'https://storage.example.edu/custom/sarah-avatar.png';
+      const setAvatarRes = await request(app)
+        .patch('/api/v1/profiles/me')
+        .set('Authorization', `Bearer ${sarahAccessToken}`)
+        .send({ avatarUrl: customAvatarUrl });
+      expect(setAvatarRes.status).toBe(200);
+      expect(setAvatarRes.body.data.avatarUrl).toBe(customAvatarUrl);
+      expect(setAvatarRes.body.data.departmentCode).toBe('CS');
+
+      const clearAvatarRes = await request(app)
+        .patch('/api/v1/profiles/me')
+        .set('Authorization', `Bearer ${sarahAccessToken}`)
+        .send({ avatarUrl: null });
+      expect(clearAvatarRes.status).toBe(200);
+      expect(clearAvatarRes.body.data.avatarUrl).toBeNull();
+      expect(clearAvatarRes.body.data.departmentCode).toBe('CS');
+    });
+  });
+
+  // =========================================================================
+  // 15. Club File Visibility Permissions (Private Chat vs Public Posts) & Profile Joined Clubs
+  // =========================================================================
+  describe('15. Club File Visibility Permissions & Profile Bio Joined Clubs', () => {
+    let publicFileId: string;
+    let privateFileId: string;
+    let privateUploadId: string;
+
+    it('isolates private club chat files from non-members (hidden in UI list + 403 on download/endpoints) while allowing public post attachments', async () => {
+      // 1. Club leader uploads & attaches a PUBLIC PDF to a club post in Cybersecurity Club
+      const pubPresign = await request(app)
+        .post('/api/v1/uploads/presigned-url')
+        .set('Authorization', `Bearer ${leaderAccessToken}`)
+        .send({
+          fileName: 'cyber-public-agenda.pdf',
+          fileType: 'application/pdf',
+          sizeBytes: 1024,
+          category: 'attachment',
+        });
+      expect(pubPresign.status).toBe(201);
+      const parsedPubUpload = new URL(pubPresign.body.data.uploadUrl);
+      const pubPut = await request(app)
+        .put(`${parsedPubUpload.pathname}${parsedPubUpload.search}`)
+        .set('Content-Type', 'application/pdf')
+        .send(Buffer.from('%PDF-1.4\n%Public Club Post PDF\n%%EOF'));
+      expect(pubPut.status).toBe(200);
+
+      const pubPostRes = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${leaderAccessToken}`)
+        .send({
+          postType: 'CLUB_EVENT',
+          clubId: SEED_IDS.clubCyber,
+          content: 'Public Cybersecurity Club Agenda PDF attached.',
+          attachments: [
+            {
+              type: 'DOCUMENT',
+              url: pubPresign.body.data.publicUrl,
+              name: 'cyber-public-agenda.pdf',
+              mimeType: 'application/pdf',
+              sizeBytes: 1024,
+            },
+          ],
+        });
+      expect(pubPostRes.status).toBe(201);
+
+      // 2. Club leader uploads a PRIVATE PDF inside Cybersecurity Club Chat
+      const privPresign = await request(app)
+        .post('/api/v1/uploads/presigned-url')
+        .set('Authorization', `Bearer ${leaderAccessToken}`)
+        .send({
+          fileName: 'cyber-private-notes.pdf',
+          fileType: 'application/pdf',
+          sizeBytes: 1024,
+          category: 'club_chat',
+          clubId: SEED_IDS.clubCyber,
+        });
+      expect(privPresign.status).toBe(201);
+      privateUploadId = privPresign.body.data.uploadId;
+      expect(privPresign.body.data.visibility).toBe('CLUB_PRIVATE');
+      expect(privPresign.body.data.publicUrl).toContain(
+        `/api/v1/uploads/private/${privateUploadId}`
+      );
+
+      const parsedPrivUpload = new URL(privPresign.body.data.uploadUrl);
+      const privPut = await request(app)
+        .put(`${parsedPrivUpload.pathname}${parsedPrivUpload.search}`)
+        .set('Content-Type', 'application/pdf')
+        .send(Buffer.from('%PDF-1.4\n%Private Club Chat PDF\n%%EOF'));
+      expect(privPut.status).toBe(200);
+
+      const chatMsgRes = await request(app)
+        .post(`/api/v1/chats/club/${SEED_IDS.clubCyber}/messages`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`)
+        .send({
+          content: 'Sharing internal CTF prep notes for members only.',
+          attachments: [
+            {
+              type: 'DOCUMENT',
+              url: privPut.body.data.publicUrl,
+              name: 'cyber-private-notes.pdf',
+              mimeType: 'application/pdf',
+              sizeBytes: 1024,
+              uploadId: privateUploadId,
+            },
+          ],
+        });
+      expect(chatMsgRes.status).toBe(201);
+      expect(chatMsgRes.body.data.attachments).toHaveLength(1);
+      privateFileId = chatMsgRes.body.data.attachments[0].fileId;
+      expect(privateFileId).toBeTruthy();
+
+      // 3. Club member (leader) sees BOTH files in /files and /chats/club/:id/files
+      const leaderFilesRes = await request(app)
+        .get(`/api/v1/clubs/${SEED_IDS.clubCyber}/files`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`);
+      expect(leaderFilesRes.status).toBe(200);
+      const pubEntry = leaderFilesRes.body.data.find(
+        (f: { fileName: string }) => f.fileName === 'cyber-public-agenda.pdf'
+      );
+      const privEntry = leaderFilesRes.body.data.find(
+        (f: { fileName: string }) => f.fileName === 'cyber-private-notes.pdf'
+      );
+      expect(pubEntry).toBeDefined();
+      expect(pubEntry.source).toBe('POST');
+      expect(pubEntry.visibility).toBe('PUBLIC');
+      publicFileId = pubEntry.fileId;
+
+      expect(privEntry).toBeDefined();
+      expect(privEntry.source).toBe('CHAT');
+      expect(privEntry.visibility).toBe('CLUB_PRIVATE');
+
+      const leaderChatFiles = await request(app)
+        .get(`/api/v1/chats/club/${SEED_IDS.clubCyber}/files`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`);
+      expect(leaderChatFiles.status).toBe(200);
+      expect(leaderChatFiles.body.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            fileId: privateFileId,
+            fileName: 'cyber-private-notes.pdf',
+            visibility: 'CLUB_PRIVATE',
+          }),
+        ])
+      );
+
+      // Member downloads private chat file via both club download endpoint and private upload endpoint
+      const leaderDownloadClubFile = await request(app)
+        .get(`/api/v1/clubs/${SEED_IDS.clubCyber}/files/${privateFileId}/download`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`);
+      expect(leaderDownloadClubFile.status).toBe(200);
+      expect(leaderDownloadClubFile.headers['content-type']).toContain('application/pdf');
+
+      const leaderDownloadPrivateUpload = await request(app)
+        .get(`/api/v1/uploads/private/${privateUploadId}`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`);
+      expect(leaderDownloadPrivateUpload.status).toBe(200);
+      expect(leaderDownloadPrivateUpload.headers['content-type']).toContain('application/pdf');
+
+      // Platform ADMIN can also access private club chat files
+      const adminDownloadPrivate = await request(app)
+        .get(`/api/v1/clubs/${SEED_IDS.clubCyber}/files/${privateFileId}/download`)
+        .set('Authorization', `Bearer ${adminAccessToken}`);
+      expect(adminDownloadPrivate.status).toBe(200);
+
+      // 4. Non-member (Sarah is NOT a member of Cybersecurity Club)
+      const sarahClubDetail = await request(app)
+        .get(`/api/v1/clubs/${SEED_IDS.clubCyber}`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(sarahClubDetail.status).toBe(200);
+      expect(sarahClubDetail.body.data.isMember).toBe(false);
+      // filesCount for non-member excludes private chat file
+      expect(sarahClubDetail.body.data.filesCount).toBe(1);
+
+      const sarahClubFiles = await request(app)
+        .get(`/api/v1/clubs/${SEED_IDS.clubCyber}/files`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(sarahClubFiles.status).toBe(200);
+      expect(
+        sarahClubFiles.body.data.some(
+          (f: { fileName: string }) => f.fileName === 'cyber-public-agenda.pdf'
+        )
+      ).toBe(true);
+      expect(
+        sarahClubFiles.body.data.some(
+          (f: { fileName: string }) => f.fileName === 'cyber-private-notes.pdf'
+        )
+      ).toBe(false);
+
+      // Non-member CAN download the public post file
+      const sarahPublicDownload = await request(app)
+        .get(`/api/v1/clubs/${SEED_IDS.clubCyber}/files/${publicFileId}/download`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(sarahPublicDownload.status).toBe(200);
+      expect(sarahPublicDownload.headers['content-type']).toContain('application/pdf');
+
+      // Non-member gets 403 Forbidden on every private chat file access vector
+      const nonMemberSourceChat = await request(app)
+        .get(`/api/v1/clubs/${SEED_IDS.clubCyber}/files?source=chat`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(nonMemberSourceChat.status).toBe(403);
+
+      const nonMemberChatFiles = await request(app)
+        .get(`/api/v1/chats/club/${SEED_IDS.clubCyber}/files`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(nonMemberChatFiles.status).toBe(403);
+
+      const nonMemberDownloadFile = await request(app)
+        .get(`/api/v1/clubs/${SEED_IDS.clubCyber}/files/${privateFileId}/download`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(nonMemberDownloadFile.status).toBe(403);
+
+      const nonMemberDownloadUpload = await request(app)
+        .get(`/api/v1/uploads/private/${privateUploadId}`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(nonMemberDownloadUpload.status).toBe(403);
+
+      const nonMemberPresignChat = await request(app)
+        .post('/api/v1/uploads/presigned-url')
+        .set('Authorization', `Bearer ${sarahAccessToken}`)
+        .send({
+          fileName: 'unauth.pdf',
+          fileType: 'application/pdf',
+          category: 'club_chat',
+          clubId: SEED_IDS.clubCyber,
+        });
+      expect(nonMemberPresignChat.status).toBe(403);
+
+      const staticPrivateAttempt = await request(app).get(
+        `/uploads/_private/club_chat/${SEED_IDS.clubCyber}/anything.pdf`
+      );
+      expect(staticPrivateAttempt.status).toBe(403);
+    });
+
+    it('returns active joined clubs inside GET /api/v1/profiles/:userId for clickable bio chips', async () => {
+      const sarahProfileRes = await request(app)
+        .get(`/api/v1/profiles/${SEED_IDS.userSarah}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(sarahProfileRes.status).toBe(200);
+      expect(Array.isArray(sarahProfileRes.body.data.clubs)).toBe(true);
+      expect(sarahProfileRes.body.data.clubs).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            id: SEED_IDS.clubAi,
+            clubId: SEED_IDS.clubAi,
+            name: 'AI & Robotics Club',
+          }),
+        ])
+      );
+      expect(
+        sarahProfileRes.body.data.clubs.some(
+          (c: { id: string }) => c.id === SEED_IDS.clubCyber
+        )
+      ).toBe(false);
+
+      const leaderProfileRes = await request(app)
+        .get(`/api/v1/profiles/${SEED_IDS.userLeader}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(leaderProfileRes.status).toBe(200);
+      const leaderClubIds = leaderProfileRes.body.data.clubs.map(
+        (c: { id: string }) => c.id
+      );
+      expect(leaderClubIds).toEqual(
+        expect.arrayContaining([SEED_IDS.clubAi, SEED_IDS.clubCyber])
       );
     });
   });
