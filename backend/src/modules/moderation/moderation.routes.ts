@@ -597,6 +597,18 @@ adminRouter.patch(
         throw new ConflictError('Club creation request has already been reviewed.');
       }
 
+      if (status === 'APPROVED') {
+        const dupClub = await db.query(
+          'SELECT club_id FROM clubs WHERE LOWER(name) = LOWER($1)',
+          [clubReq.proposed_name]
+        );
+        if (dupClub.rowCount > 0) {
+          throw new ConflictError(
+            'A club with this name already exists and cannot be approved again.'
+          );
+        }
+      }
+
       const result = await db.withTransaction(async (tx) => {
         const upd = await tx.query<{
           request_id: string;

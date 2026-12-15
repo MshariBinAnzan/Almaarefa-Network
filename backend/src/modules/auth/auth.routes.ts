@@ -57,8 +57,8 @@ const registerSchema = z.object({
   studentId: z
     .string({ required_error: 'Student ID is required' })
     .trim()
-    .min(3, 'Student ID must be at least 3 characters')
-    .max(50, 'Student ID cannot exceed 50 characters'),
+    .min(1, 'Student ID is required')
+    .regex(/^\d{4}20\d{3}$/, 'Invalid Student ID.'),
   departmentId: z
     .string()
     .uuid('Department ID must be a valid UUID')

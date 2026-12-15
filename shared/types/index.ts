@@ -155,6 +155,9 @@ export interface PublicProfile {
     name: string;
     code: string;
   } | null;
+  majorUpdatedAt?: string | null;
+  nextMajorChangeAt?: string | null;
+  canChangeMajor?: boolean;
   clubs?: ProfileClubSummary[];
   isVerified: boolean;
   stats: {
@@ -252,6 +255,7 @@ export interface Club {
   status: ClubStatus;
   membersCount?: number;
   filesCount?: number;
+  pendingRequestsCount?: number;
   isMember?: boolean;
   canManage?: boolean;
   isFollowing?: boolean;
@@ -396,8 +400,10 @@ export interface ChatMessage {
 export interface PostComment {
   commentId: string;
   postId: string;
+  parentCommentId?: string | null;
   author: PostAuthor;
   content: string;
+  replies?: PostComment[];
   createdAt: string;
   updatedAt: string;
 }

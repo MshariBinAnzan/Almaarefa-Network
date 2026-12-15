@@ -6,6 +6,7 @@ import { validate } from '../../middlewares/validate.js';
 import {
   BadRequestError,
   ConflictError,
+  ForbiddenError,
   NotFoundError,
   ValidationError,
 } from '../../utils/errors.js';
@@ -15,6 +16,27 @@ import { formatPostRow, RawPostRow } from '../posts/posts.routes.js';
 import { notificationsService } from '../notifications/notifications.service.js';
 
 const router = Router();
+
+const MAJOR_CHANGE_COOLDOWN_DAYS = 30;
+const MAJOR_CHANGE_COOLDOWN_MS = MAJOR_CHANGE_COOLDOWN_DAYS * 24 * 60 * 60 * 1000;
+
+function computeMajorCooldown(majorUpdatedAt: Date | string | null | undefined) {
+  if (!majorUpdatedAt) {
+    return {
+      majorUpdatedAt: null as string | null,
+      nextMajorChangeAt: null as string | null,
+      canChangeMajor: true,
+    };
+  }
+  const lastChanged = new Date(majorUpdatedAt);
+  const nextAllowed = new Date(lastChanged.getTime() + MAJOR_CHANGE_COOLDOWN_MS);
+  const canChange = Date.now() >= nextAllowed.getTime();
+  return {
+    majorUpdatedAt: lastChanged.toISOString(),
+    nextMajorChangeAt: canChange ? null : nextAllowed.toISOString(),
+    canChangeMajor: canChange,
+  };
+}
 
 const updateProfileSchema = z.object({
   fullName: z
@@ -66,6 +88,7 @@ async function getFormattedProfile(targetUserId: string, viewerUserId: string) {
     bio: string | null;
     academic_year: number | null;
     department_id: string | null;
+    major_updated_at: Date | string | null;
     profile_created_at: Date | string;
     profile_updated_at: Date | string;
     department_name: string | null;
@@ -78,7 +101,7 @@ async function getFormattedProfile(targetUserId: string, viewerUserId: string) {
     `SELECT u.user_id, u.university_email, u.role, u.is_verified,
             u.created_at AS user_created_at,
             p.full_name, p.username, p.student_id, p.avatar_url, p.bio,
-            p.academic_year, p.department_id,
+            p.academic_year, p.department_id, p.major_updated_at,
             p.created_at AS profile_created_at,
             p.updated_at AS profile_updated_at,
             d.name AS department_name,
@@ -118,6 +141,7 @@ async function getFormattedProfile(targetUserId: string, viewerUserId: string) {
   );
 
   const r = res.rows[0];
+  const majorCooldown = computeMajorCooldown(r.major_updated_at);
   return {
     userId: r.user_id,
     universityEmail: r.university_email,
@@ -137,6 +161,9 @@ async function getFormattedProfile(targetUserId: string, viewerUserId: string) {
           code: r.department_code!,
         }
       : null,
+    majorUpdatedAt: majorCooldown.majorUpdatedAt,
+    nextMajorChangeAt: majorCooldown.nextMajorChangeAt,
+    canChangeMajor: majorCooldown.canChangeMajor,
     clubs: clubsRes.rows.map((c) => ({
       id: c.club_id,
       clubId: c.club_id,
@@ -291,8 +318,9 @@ router.patch(
         avatar_url: string | null;
         department_id: string | null;
         academic_year: number | null;
+        major_updated_at: Date | string | null;
       }>(
-        `SELECT full_name, username, bio, avatar_url, department_id, academic_year
+        `SELECT full_name, username, bio, avatar_url, department_id, academic_year, major_updated_at
          FROM profiles
          WHERE user_id = $1`,
         [userId]
@@ -302,6 +330,27 @@ router.patch(
         throw new NotFoundError('Profile not found.');
       }
       const current = currentRes.rows[0];
+
+      const isChangingMajor =
+        departmentId !== undefined && departmentId !== current.department_id;
+
+      if (isChangingMajor && current.major_updated_at) {
+        const lastChanged = new Date(current.major_updated_at);
+        const nextAllowed = new Date(
+          lastChanged.getTime() + MAJOR_CHANGE_COOLDOWN_MS
+        );
+        if (Date.now() < nextAllowed.getTime()) {
+          const formattedDate = nextAllowed.toLocaleDateString('en-US', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+          });
+          throw new ForbiddenError(
+            `You can only change your major once every ${MAJOR_CHANGE_COOLDOWN_DAYS} days. You can change your major again on ${formattedDate}.`,
+            'MAJOR_CHANGE_COOLDOWN'
+          );
+        }
+      }
 
       if (
         username !== undefined &&
@@ -338,6 +387,7 @@ router.patch(
              avatar_url = $5,
              department_id = $6,
              academic_year = $7,
+             major_updated_at = CASE WHEN $8::boolean THEN CURRENT_TIMESTAMP ELSE major_updated_at END,
              updated_at = CURRENT_TIMESTAMP
          WHERE user_id = $1`,
         [
@@ -348,6 +398,7 @@ router.patch(
           avatarUrl !== undefined ? avatarUrl : current.avatar_url,
           departmentId !== undefined ? departmentId : current.department_id,
           academicYear !== undefined ? academicYear : current.academic_year,
+          isChangingMajor,
         ]
       );
 

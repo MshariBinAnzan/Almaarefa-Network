@@ -49,7 +49,10 @@
         groupId: null,
         groupSubtab: 'posts',
         clubId: decodeURIComponent(clubMatch[1]),
-        clubSubtab: sub === 'files' || sub === 'members' ? sub : 'posts',
+        clubSubtab:
+          sub === 'files' || sub === 'members' || sub === 'requests'
+            ? sub
+            : 'posts',
         roomType: null,
         roomId: null,
       };
@@ -77,7 +80,9 @@
         groupSub === 'files' || groupSub === 'members' ? groupSub : 'posts',
       clubId: params.get('clubId') || null,
       clubSubtab:
-        groupSub === 'files' || groupSub === 'members' ? groupSub : 'posts',
+        groupSub === 'files' || groupSub === 'members' || groupSub === 'requests'
+          ? groupSub
+          : 'posts',
       roomType: params.get('roomType') || null,
       roomId: params.get('roomId') || null,
     };
@@ -108,6 +113,7 @@
     bookmarks: [],
     bookmarksLoading: false,
     bookmarksError: null,
+    departments: [],
     classGroups: [],
     courseDetail: {
       groupId: initialRoute.groupId,
@@ -144,6 +150,9 @@
       filesSource: 'all',
       members: [],
       membersLoading: false,
+      joinRequests: [],
+      joinRequestsLoading: false,
+      joinRequestsError: null,
       events: [],
       newPostContent: '',
       newPostType: 'CLUB_EVENT',
@@ -174,6 +183,9 @@
       error: null,
       followBusy: false,
       avatarBusy: false,
+      selectedDepartmentId: null,
+      majorBusy: false,
+      majorError: null,
     },
     showEventForm: false,
     isSubmittingEvent: false,
@@ -187,6 +199,9 @@
     isSubmittingClubProposal: false,
     clubProposalError: null,
     adminReports: [],
+    adminClubRequests: [],
+    adminClubRequestsLoading: false,
+    adminClubRequestNotes: {},
     confirmingDeleteReportId: null,
     busyIds: new Set(),
   };
@@ -231,6 +246,26 @@
       hour: 'numeric',
       minute: '2-digit',
     });
+  }
+
+  function formatFullDate(iso) {
+    return new Date(iso).toLocaleDateString('en-US', {
+      year: 'numeric',
+      month: 'long',
+      day: 'numeric',
+    });
+  }
+
+  function formatCourseGroupTitle(g) {
+    const raw = String(g?.title || g?.courseName || '').trim();
+    const cleaned = raw
+      .replace(/\s*\((?:Fall|Spring|Summer|Winter)?\s*\d{4}\)\s*$/i, '')
+      .trim();
+    if (cleaned) return cleaned;
+    if (g?.courseCode && g?.courseName) {
+      return `${g.courseCode} - ${g.courseName}`;
+    }
+    return g?.courseName || raw || 'Course Group';
   }
 
   function formatFileSize(bytes) {
@@ -458,6 +493,51 @@
         );
       }
     });
+  }
+
+  function syncCurrentUserMajor(updatedProfile) {
+    const myId = getCurrentUserId();
+    const deptId = updatedProfile?.departmentId ?? updatedProfile?.department?.departmentId ?? null;
+    const deptName = updatedProfile?.department?.name ?? null;
+    const deptCode = updatedProfile?.departmentCode ?? updatedProfile?.department?.code ?? null;
+
+    if (state.user) {
+      state.user = {
+        ...state.user,
+        profile: {
+          ...(state.user.profile || {}),
+          departmentId: deptId,
+          departmentName: deptName,
+          departmentCode: deptCode,
+        },
+      };
+      try {
+        localStorage.setItem(
+          window.ApiClient.TOKEN_KEYS.USER,
+          JSON.stringify(state.user)
+        );
+      } catch {
+        // Ignore storage errors
+      }
+    }
+
+    const updatePostAuthorDept = (p) =>
+      p.author?.userId === myId
+        ? {
+            ...p,
+            author: {
+              ...p.author,
+              departmentName: deptName || 'Almaarefa University',
+              departmentCode: deptCode,
+            },
+          }
+        : p;
+
+    state.posts = state.posts.map(updatePostAuthorDept);
+    state.bookmarks = state.bookmarks.map(updatePostAuthorDept);
+    state.courseDetail.posts = state.courseDetail.posts.map(updatePostAuthorDept);
+    state.clubDetail.posts = state.clubDetail.posts.map(updatePostAuthorDept);
+    state.profileView.posts = state.profileView.posts.map(updatePostAuthorDept);
   }
 
   function getTodayDateValue() {
@@ -1081,9 +1161,111 @@
     container.innerHTML = '';
   }
 
+  function buildCommentTree(items) {
+    const byId = new Map();
+    const roots = [];
+    (items || []).forEach((c) => {
+      byId.set(c.commentId, { ...c, replies: [] });
+    });
+    byId.forEach((node) => {
+      const parentId = node.parentCommentId || null;
+      if (parentId && byId.has(parentId)) {
+        byId.get(parentId).replies.push(node);
+      } else {
+        roots.push(node);
+      }
+    });
+    return roots;
+  }
+
+  function renderCommentNode(postId, c, entry, depth = 0) {
+    const isReplyingHere = entry.replyToCommentId === c.commentId;
+    const replyDraft = (entry.replyDrafts && entry.replyDrafts[c.commentId]) || '';
+    const isSubmittingThis = entry.submittingParentId === c.commentId;
+    const childIndentCls =
+      depth < 4 ? 'ms-4 sm:ms-6 ps-3 border-s-2 border-brand-200/80' : 'ms-2 ps-2.5 border-s-2 border-brand-200/60';
+
+    return `
+      <li class="space-y-2">
+        <div class="p-2.5 rounded-lg bg-surface-2 border border-line text-xs space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <a href="/profile/${escapeHtml(c.author?.userId || '')}" data-open-profile="${escapeHtml(c.author?.userId || '')}" class="group inline-flex items-center gap-2 cursor-pointer">
+              ${renderUserAvatar(c.author, 'xs', 'group-hover:ring-2 group-hover:ring-brand-500/40 transition')}
+              <span class="font-semibold text-slate-900 group-hover:text-brand-700 group-hover:underline">${escapeHtml(c.author?.fullName || 'Student')}</span>
+            </a>
+            <span class="text-[11px] text-slate-500">${formatShortDate(c.createdAt)}</span>
+          </div>
+          <p class="text-slate-700 whitespace-pre-line ps-8 break-words">${escapeHtml(c.content)}</p>
+          <div class="ps-8 pt-0.5 flex items-center gap-3">
+            <button
+              type="button"
+              data-reply-to-comment="${escapeHtml(c.commentId)}"
+              data-post-id="${escapeHtml(postId)}"
+              class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-brand-700 transition-colors cursor-pointer"
+            >
+              <i data-lucide="corner-down-right" class="w-3 h-3"></i>
+              <span>${isReplyingHere ? 'Cancel reply' : 'Reply'}</span>
+            </button>
+            ${
+              c.replies.length > 0
+                ? `<span class="text-[11px] text-slate-400">${pluralize(c.replies.length, 'reply', 'replies')}</span>`
+                : ''
+            }
+          </div>
+          ${
+            isReplyingHere
+              ? `<form
+                  data-nested-reply-form="${escapeHtml(postId)}"
+                  data-parent-comment-id="${escapeHtml(c.commentId)}"
+                  class="ps-8 pt-2 space-y-1.5"
+                >
+                  <div class="flex items-center justify-between text-[11px] text-slate-500">
+                    <span>Replying to <strong class="text-slate-800">${escapeHtml(c.author?.fullName || 'Student')}</strong></span>
+                    <button
+                      type="button"
+                      data-cancel-nested-reply="${escapeHtml(postId)}"
+                      class="text-slate-500 hover:text-slate-800 hover:underline cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <input
+                      type="text"
+                      data-nested-reply-input="${escapeHtml(c.commentId)}"
+                      data-post-id="${escapeHtml(postId)}"
+                      value="${escapeHtml(replyDraft)}"
+                      placeholder="Write a reply to ${escapeHtml(c.author?.fullName || 'Student')}…"
+                      class="flex-1 text-xs bg-surface-1 border border-line rounded-lg px-3 py-1.5 focus:border-brand-500 outline-none"
+                    />
+                    <button
+                      type="submit"
+                      ${isSubmittingThis ? 'disabled' : ''}
+                      class="bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-inverse text-xs font-semibold px-3 min-h-8 rounded-lg cursor-pointer shrink-0"
+                    >
+                      ${isSubmittingThis ? 'Sending…' : 'Reply'}
+                    </button>
+                  </div>
+                </form>`
+              : ''
+          }
+        </div>
+        ${
+          c.replies.length > 0
+            ? `<ul class="space-y-2 ${childIndentCls}">
+                ${c.replies.map((child) => renderCommentNode(postId, child, entry, depth + 1)).join('')}
+              </ul>`
+            : ''
+        }
+      </li>
+    `;
+  }
+
   function renderCommentsBlock(postId) {
     const entry = state.expandedComments[postId];
     if (!entry) return '';
+
+    const commentTree = buildCommentTree(entry.items);
 
     return `
       <div class="pt-3 border-t border-line space-y-3">
@@ -1092,25 +1274,10 @@
             ? `<p class="text-xs text-slate-500">Loading replies…</p>`
             : entry.error
             ? `<p class="text-xs text-red-700">${escapeHtml(entry.error)}</p>`
-            : entry.items.length === 0
+            : commentTree.length === 0
             ? `<p class="text-xs text-slate-500">No replies yet. Be the first to reply!</p>`
-            : `<ul class="space-y-2">
-                ${entry.items
-                  .map(
-                    (c) => `
-                  <li class="p-2.5 rounded-lg bg-surface-2 border border-line text-xs space-y-1.5">
-                    <div class="flex items-center justify-between gap-2">
-                      <a href="/profile/${escapeHtml(c.author?.userId || '')}" data-open-profile="${escapeHtml(c.author?.userId || '')}" class="group inline-flex items-center gap-2 cursor-pointer">
-                        ${renderUserAvatar(c.author, 'xs', 'group-hover:ring-2 group-hover:ring-brand-500/40 transition')}
-                        <span class="font-semibold text-slate-900 group-hover:text-brand-700 group-hover:underline">${escapeHtml(c.author?.fullName || 'Student')}</span>
-                      </a>
-                      <span class="text-[11px] text-slate-500">${formatShortDate(c.createdAt)}</span>
-                    </div>
-                    <p class="text-slate-700 whitespace-pre-line ps-8">${escapeHtml(c.content)}</p>
-                  </li>
-                `
-                  )
-                  .join('')}
+            : `<ul class="space-y-2.5">
+                ${commentTree.map((c) => renderCommentNode(postId, c, entry, 0)).join('')}
               </ul>`
         }
         <form data-comment-form="${postId}" class="flex items-center gap-2">
@@ -1471,8 +1638,8 @@
                         <div class="flex items-start justify-between gap-2">
                           <button type="button" data-open-course="${g.groupId}" data-course-subtab="posts" class="min-w-0 text-start group cursor-pointer">
                             <span class="text-[11px] font-bold text-brand-700 bg-brand-50 px-2 py-0.5 rounded">${escapeHtml(g.courseCode || '')}</span>
-                            <h3 class="text-xs font-semibold text-slate-900 group-hover:text-brand-700 group-hover:underline mt-1 truncate">${escapeHtml(g.courseName || g.title)}</h3>
-                            <p class="text-[11px] text-slate-500">${escapeHtml(g.semester || '')} · ${pluralize(g.membersCount || 0, 'student')}</p>
+                            <h3 class="text-xs font-semibold text-slate-900 group-hover:text-brand-700 group-hover:underline mt-1 truncate">${escapeHtml(g.courseName || formatCourseGroupTitle(g))}</h3>
+                            <p class="text-[11px] text-slate-500">${pluralize(g.membersCount || 0, 'student')}</p>
                           </button>
                           <button type="button" data-open-course="${g.groupId}" data-course-subtab="files" title="Open Course Files" class="inline-flex items-center gap-1 text-[11px] font-semibold px-2 py-1 rounded-md border border-line bg-surface-1 hover:bg-brand-50 text-slate-700 hover:text-brand-700 cursor-pointer shrink-0">
                             <i data-lucide="folder-open" class="w-3 h-3"></i>
@@ -1488,12 +1655,12 @@
                                 </button>`
                               : ''
                           }
-                          <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-md border text-xs px-3 min-h-8 shrink-0 cursor-pointer disabled:opacity-60 ${
+                          <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-md border text-xs px-3 min-h-8 shrink-0 cursor-pointer disabled:opacity-60 transition-colors ${
                             g.isMember
-                              ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                              ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
                               : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
                           }">
-                            ${g.isMember ? 'Joined' : 'Join'}
+                            ${g.isMember ? 'Leave' : 'Join'}
                           </button>
                         </div>
                       </li>
@@ -1803,10 +1970,9 @@
                     <div>
                       <div class="flex items-center justify-between gap-2">
                         <span class="text-xs font-bold px-2.5 py-1 rounded-md bg-brand-50 text-brand-700">${escapeHtml(g.courseCode || '')}</span>
-                        <span class="text-xs text-slate-500">${escapeHtml(g.semester || '')}</span>
                       </div>
                       <button type="button" data-open-course="${g.groupId}" data-course-subtab="posts" class="text-start group cursor-pointer mt-2 block">
-                        <h2 class="text-base font-bold text-slate-900 group-hover:text-brand-700 group-hover:underline">${escapeHtml(g.title)}</h2>
+                        <h2 class="text-base font-bold text-slate-900 group-hover:text-brand-700 group-hover:underline">${escapeHtml(formatCourseGroupTitle(g))}</h2>
                       </button>
                       <p class="text-sm text-slate-600 mt-1">${escapeHtml(g.description || '')}</p>
                     </div>
@@ -1828,12 +1994,12 @@
                               </button>`
                             : ''
                         }
-                        <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-xs px-3.5 min-h-10 cursor-pointer disabled:opacity-60 ${
+                        <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-xs px-3.5 min-h-10 cursor-pointer disabled:opacity-60 transition-colors ${
                           g.isMember
-                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
                             : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
                         }">
-                          ${g.isMember ? 'Joined' : 'Join'}
+                          ${g.isMember ? 'Leave' : 'Join'}
                         </button>
                       </div>
                     </div>
@@ -1880,12 +2046,12 @@
                     </button>`
                   : ''
               }
-              <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-xs px-4 min-h-9 cursor-pointer disabled:opacity-60 ${
+              <button type="button" data-toggle-group="${g.groupId}" ${state.busyIds.has(`group-${g.groupId}`) ? 'disabled' : ''} class="inline-flex items-center justify-center gap-1.5 font-semibold rounded-lg border text-xs px-4 min-h-9 cursor-pointer disabled:opacity-60 transition-colors ${
                 g.isMember
-                  ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                  ? 'bg-red-50 text-red-700 border-red-200 hover:bg-red-100'
                   : 'bg-brand-700 text-inverse border-brand-700 hover:bg-brand-800'
               }">
-                ${g.isMember ? 'Joined' : 'Join Course Group'}
+                ${g.isMember ? 'Leave' : 'Join'}
               </button>
             </div>
           </div>
@@ -1893,10 +2059,9 @@
           <div>
             <div class="flex flex-wrap items-center gap-2">
               <span class="text-xs font-bold px-2.5 py-0.5 rounded-md bg-brand-50 text-brand-700">${escapeHtml(g.courseCode || '')}</span>
-              <span class="text-xs text-slate-500">${escapeHtml(g.semester || '')}</span>
-              <span class="text-xs text-slate-500">· ${pluralize(g.membersCount || 0, 'member')}</span>
+              <span class="text-xs text-slate-500">${pluralize(g.membersCount || 0, 'member')}</span>
             </div>
-            <h1 class="text-xl font-bold text-slate-900 mt-2">${escapeHtml(g.title)}</h1>
+            <h1 class="text-xl font-bold text-slate-900 mt-2">${escapeHtml(formatCourseGroupTitle(g))}</h1>
             ${g.description ? `<p class="text-sm text-slate-600 mt-1">${escapeHtml(g.description)}</p>` : ''}
           </div>
 
@@ -2023,7 +2188,7 @@
                     <p class="text-xs text-slate-600 mt-0.5">You can browse existing discussions and download shared files under the Files tab.</p>
                   </div>
                   <button type="button" data-toggle-group="${group.groupId}" class="bg-brand-700 hover:bg-brand-800 text-inverse text-xs font-semibold px-4 min-h-9 rounded-lg cursor-pointer shrink-0">
-                    Join Course Group
+                    Join
                   </button>
                 </div>`
           }
@@ -2150,6 +2315,18 @@
                             <span>Files (${c.filesCount || 0})</span>
                           </button>
                           ${
+                            c.canManage
+                              ? `<button type="button" data-open-club="${escapeHtml(c.clubId)}" data-club-subtab="requests" class="inline-flex items-center justify-center gap-1 font-semibold rounded-lg border text-xs px-2.5 min-h-9 cursor-pointer ${
+                                  (c.pendingRequestsCount || 0) > 0
+                                    ? 'border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800'
+                                    : 'border-line bg-surface-2 hover:bg-brand-50 text-slate-700 hover:text-brand-700'
+                                }">
+                                  <i data-lucide="user-plus" class="w-3.5 h-3.5"></i>
+                                  <span>Requests${(c.pendingRequestsCount || 0) > 0 ? ` (${c.pendingRequestsCount})` : ''}</span>
+                                </button>`
+                              : ''
+                          }
+                          ${
                             (c.membershipStatus || (c.isMember ? 'ACTIVE' : 'NONE')) === 'ACTIVE'
                               ? `<button type="button" data-open-chat="club" data-room-id="${c.clubId}" class="inline-flex items-center justify-center gap-1 font-semibold rounded-lg border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs px-2.5 min-h-9 cursor-pointer">
                                   <i data-lucide="message-circle" class="w-3.5 h-3.5"></i>
@@ -2191,6 +2368,9 @@
     const canAccessPrivate = isActiveMember || state.user?.role === 'ADMIN';
     const filesCount = club.filesCount ?? cd.files.length;
     const membersCount = club.membersCount ?? cd.members.length;
+    const pendingReqCount = cd.joinRequestsLoading
+      ? club.pendingRequestsCount || 0
+      : cd.joinRequests.length;
 
     return `
       <div class="space-y-5">
@@ -2268,6 +2448,31 @@
               <i data-lucide="users" class="w-4 h-4"></i>
               <span>Members (${membersCount})</span>
             </button>
+            ${
+              canManage
+                ? `<button
+                    type="button"
+                    data-club-tab="requests"
+                    class="inline-flex items-center gap-2 px-4 min-h-10 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                      cd.subtab === 'requests'
+                        ? 'bg-brand-700 text-inverse shadow-sm'
+                        : 'text-slate-600 hover:text-slate-900 hover:bg-surface-2'
+                    }"
+                  >
+                    <i data-lucide="user-plus" class="w-4 h-4"></i>
+                    <span>Join Requests</span>
+                    ${
+                      pendingReqCount > 0
+                        ? `<span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full ${
+                            cd.subtab === 'requests'
+                              ? 'bg-white/20 text-inverse'
+                              : 'bg-amber-100 text-amber-800'
+                          }">${pendingReqCount}</span>`
+                        : ''
+                    }
+                  </button>`
+                : ''
+            }
           </div>
         </div>
 
@@ -2292,8 +2497,91 @@
               })
             : cd.subtab === 'members'
             ? renderMembersList(cd.members, cd.membersLoading)
+            : cd.subtab === 'requests' && canManage
+            ? renderClubJoinRequestsTab(club)
             : renderClubPostsTab(club, canManage)
         }
+      </div>
+    `;
+  }
+
+  function renderClubJoinRequestsTab(club) {
+    const cd = state.clubDetail;
+    if (cd.joinRequestsLoading) {
+      return `<div class="bg-surface-1 rounded-2xl border border-line p-8 text-center text-xs text-slate-500">Loading pending membership requests…</div>`;
+    }
+    if (cd.joinRequestsError) {
+      return `<div class="bg-surface-1 rounded-2xl border border-red-200 p-6 text-center text-xs text-red-700">${escapeHtml(cd.joinRequestsError)}</div>`;
+    }
+    if (!cd.joinRequests.length) {
+      return `
+        <div class="bg-surface-1 rounded-2xl border border-dashed border-line p-10 text-center space-y-2">
+          <i data-lucide="user-check" class="w-8 h-8 text-slate-400 mx-auto"></i>
+          <p class="text-sm font-semibold text-slate-900">No pending join requests</p>
+          <p class="text-xs text-slate-600">When students request to join ${escapeHtml(club.name)}, you can approve or decline them here.</p>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="bg-surface-1 rounded-2xl border border-line shadow-sm overflow-hidden">
+        <div class="px-5 py-4 border-b border-line flex items-center justify-between gap-3">
+          <div>
+            <h2 class="text-sm font-bold text-slate-900">Pending Membership Requests</h2>
+            <p class="text-xs text-slate-500 mt-0.5">Approve students to add them directly to the club's active member list.</p>
+          </div>
+          <span class="text-xs font-semibold text-amber-800 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full shrink-0">
+            ${pluralize(cd.joinRequests.length, 'pending request')}
+          </span>
+        </div>
+        <ul class="divide-y divide-line">
+          ${cd.joinRequests
+            .map((req) => {
+              const s = req.student || {};
+              const busy = state.busyIds.has(`join-req-${req.requestId}`);
+              const deptLabel = s.departmentName || s.departmentCode || '';
+              return `
+                <li class="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-surface-2/40 transition-colors">
+                  <a href="/profile/${escapeHtml(s.userId || req.userId)}" data-open-profile="${escapeHtml(s.userId || req.userId)}" class="group flex items-center gap-3 min-w-0 cursor-pointer">
+                    ${renderUserAvatar(s, 'card', 'group-hover:ring-2 group-hover:ring-brand-500/40 transition')}
+                    <div class="min-w-0">
+                      <div class="text-sm font-bold text-slate-900 group-hover:text-brand-700 group-hover:underline truncate">${escapeHtml(s.fullName || 'Student')}</div>
+                      <p class="text-xs text-slate-500 truncate">
+                        @${escapeHtml(s.username || 'student')}${deptLabel ? ` · ${escapeHtml(deptLabel)}` : ''} · Requested ${formatShortDate(req.submittedAt)}
+                      </p>
+                    </div>
+                  </a>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      data-review-club-join="${escapeHtml(req.requestId)}"
+                      data-club-id="${escapeHtml(club.clubId)}"
+                      data-student-name="${escapeHtml(s.fullName || 'Student')}"
+                      data-decision="APPROVED"
+                      ${busy ? 'disabled' : ''}
+                      class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold px-3.5 min-h-9 rounded-lg cursor-pointer transition-colors"
+                    >
+                      <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                      <span>Approve</span>
+                    </button>
+                    <button
+                      type="button"
+                      data-review-club-join="${escapeHtml(req.requestId)}"
+                      data-club-id="${escapeHtml(club.clubId)}"
+                      data-student-name="${escapeHtml(s.fullName || 'Student')}"
+                      data-decision="REJECTED"
+                      ${busy ? 'disabled' : ''}
+                      class="inline-flex items-center gap-1.5 bg-surface-2 hover:bg-red-50 text-slate-700 hover:text-red-700 border border-line hover:border-red-200 disabled:opacity-60 text-xs font-semibold px-3.5 min-h-9 rounded-lg cursor-pointer transition-colors"
+                    >
+                      <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                      <span>Decline</span>
+                    </button>
+                  </div>
+                </li>
+              `;
+            })
+            .join('')}
+        </ul>
       </div>
     `;
   }
@@ -2723,7 +3011,7 @@
                         ${enrolledCourses
                           .map(
                             (g) =>
-                              `<option value="course:${escapeHtml(g.groupId)}" ${draft.target === `course:${g.groupId}` ? 'selected' : ''}>${escapeHtml(g.title)}</option>`
+                              `<option value="course:${escapeHtml(g.groupId)}" ${draft.target === `course:${g.groupId}` ? 'selected' : ''}>${escapeHtml(formatCourseGroupTitle(g))}</option>`
                           )
                           .join('')}
                       </optgroup>`
@@ -2959,6 +3247,103 @@
           </div>
         </div>
 
+        ${
+          isSelf
+            ? (() => {
+                const isMajorLocked =
+                  p.canChangeMajor === false && Boolean(p.nextMajorChangeAt);
+                const selectedDeptId =
+                  pv.selectedDepartmentId !== null && pv.selectedDepartmentId !== undefined
+                    ? pv.selectedDepartmentId
+                    : p.departmentId || '';
+                const unchanged = selectedDeptId === (p.departmentId || '');
+                const daysRemaining = isMajorLocked
+                  ? Math.max(
+                      1,
+                      Math.ceil(
+                        (new Date(p.nextMajorChangeAt).getTime() - Date.now()) /
+                          (24 * 60 * 60 * 1000)
+                      )
+                    )
+                  : 0;
+
+                return `
+                  <!-- Profile Settings: Academic Major -->
+                  <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 space-y-4">
+                    <div class="flex items-start justify-between gap-3">
+                      <div>
+                        <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
+                          <i data-lucide="settings" class="w-4 h-4 text-brand-600"></i>
+                          <span>Profile Settings</span>
+                        </h2>
+                        <p class="text-xs text-slate-500 mt-0.5">Update your academic major. Major changes are allowed once every 30 days.</p>
+                      </div>
+                      ${
+                        isMajorLocked
+                          ? `<span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 shrink-0">
+                              <i data-lucide="clock" class="w-3 h-3"></i>
+                              <span>Cooldown Active</span>
+                            </span>`
+                          : ''
+                      }
+                    </div>
+
+                    ${
+                      pv.majorError
+                        ? `<div role="alert" class="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">${escapeHtml(pv.majorError)}</div>`
+                        : ''
+                    }
+
+                    ${
+                      isMajorLocked
+                        ? `<div role="status" class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-start gap-2.5">
+                            <i data-lucide="lock" class="w-4 h-4 text-amber-700 shrink-0 mt-0.5"></i>
+                            <div class="space-y-0.5">
+                              <p class="font-semibold">Major change locked for 30 days</p>
+                              <p>
+                                ${p.majorUpdatedAt ? `You last changed your major on <strong>${escapeHtml(formatFullDate(p.majorUpdatedAt))}</strong>. ` : ''}You can change your major again on <strong>${escapeHtml(formatFullDate(p.nextMajorChangeAt))}</strong> (${pluralize(daysRemaining, 'day')} remaining).
+                              </p>
+                            </div>
+                          </div>`
+                        : ''
+                    }
+
+                    <form id="profile-major-form" class="flex flex-col sm:flex-row sm:items-end gap-3">
+                      <div class="flex-1 min-w-0">
+                        <label for="profile-major-select" class="block text-xs font-semibold text-slate-700 mb-1">Academic Major / Department</label>
+                        <select
+                          id="profile-major-select"
+                          ${isMajorLocked || pv.majorBusy || !state.departments.length ? 'disabled' : ''}
+                          class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 focus:border-brand-500 outline-none disabled:opacity-60 disabled:cursor-not-allowed"
+                        >
+                          ${
+                            state.departments.length === 0
+                              ? `<option value="">Loading majors…</option>`
+                              : state.departments
+                                  .map(
+                                    (d) =>
+                                      `<option value="${escapeHtml(d.departmentId)}" ${selectedDeptId === d.departmentId ? 'selected' : ''}>${escapeHtml(d.name)} (${escapeHtml(d.code)})</option>`
+                                  )
+                                  .join('')
+                          }
+                        </select>
+                      </div>
+                      <button
+                        type="submit"
+                        id="save-major-btn"
+                        ${isMajorLocked || pv.majorBusy || unchanged || !selectedDeptId ? 'disabled' : ''}
+                        class="inline-flex items-center justify-center gap-1.5 bg-brand-700 hover:bg-brand-800 disabled:opacity-50 disabled:cursor-not-allowed text-inverse text-xs font-semibold px-4 min-h-10 rounded-lg cursor-pointer shrink-0 transition-colors"
+                      >
+                        <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                        <span>${pv.majorBusy ? 'Updating…' : 'Update Major'}</span>
+                      </button>
+                    </form>
+                  </div>
+                `;
+              })()
+            : ''
+        }
+
         <!-- User's Own Posts -->
         <div class="space-y-4">
           <div class="flex items-center justify-between">
@@ -2995,9 +3380,83 @@
           <div>
             <span class="text-xs font-bold text-red-700 bg-red-50 border border-red-200 px-2.5 py-1 rounded-full">Admin only</span>
             <h1 class="text-xl font-bold text-slate-900 mt-2">Content Moderation &amp; Governance</h1>
-            <p class="text-sm text-slate-600 mt-0.5">Review flagged posts reported by students.</p>
+            <p class="text-sm text-slate-600 mt-0.5">Review pending student club proposals and flagged content reports.</p>
           </div>
           <i data-lucide="shield-alert" class="w-10 h-10 text-brand-700 icon-bold hidden sm:block"></i>
+        </div>
+
+        <!-- Pending Club Creation Requests -->
+        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5">
+          <div class="flex items-center justify-between gap-3 mb-3">
+            <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+              <i data-lucide="users" class="w-4 h-4 text-brand-600"></i>
+              <span>Pending club creation requests</span>
+              <span class="text-xs font-semibold text-slate-600 bg-surface-2 border border-line px-2 py-0.5 rounded-full">${state.adminClubRequests.length}</span>
+            </h2>
+          </div>
+          ${
+            state.adminClubRequestsLoading
+              ? `<p class="text-xs text-slate-500 py-6 text-center">Loading pending club requests…</p>`
+              : state.adminClubRequests.length === 0
+              ? `<p class="text-sm text-slate-600 py-6 text-center">All caught up — no pending club creation requests to review.</p>`
+              : `<div class="space-y-3">
+                  ${state.adminClubRequests
+                    .map((req) => {
+                      const busy = state.busyIds.has(`admin-club-req-${req.requestId}`);
+                      const noteVal = state.adminClubRequestNotes[req.requestId] || '';
+                      return `
+                        <div class="p-4 rounded-xl bg-surface-2 border border-line space-y-3">
+                          <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+                            <div class="min-w-0 space-y-1">
+                              <div class="flex flex-wrap items-center gap-2">
+                                <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200">${escapeHtml(req.category || 'Club')}</span>
+                                <span class="text-[11px] text-slate-500">Submitted ${formatShortDate(req.submittedAt)}</span>
+                              </div>
+                              <h3 class="text-sm font-bold text-slate-900">${escapeHtml(req.proposedName)}</h3>
+                              ${req.description ? `<p class="text-xs text-slate-700 leading-relaxed">${escapeHtml(req.description)}</p>` : ''}
+                              <p class="text-[11px] text-slate-500">
+                                Requested by <strong class="text-slate-800">${escapeHtml(req.requester?.fullName || 'Student')}</strong> (@${escapeHtml(req.requester?.username || 'student')}${req.requester?.universityEmail ? ` · ${escapeHtml(req.requester.universityEmail)}` : ''})
+                              </p>
+                            </div>
+                          </div>
+                          <div class="flex flex-col sm:flex-row sm:items-center gap-2 pt-2 border-t border-line/70">
+                            <input
+                              type="text"
+                              data-club-request-note="${escapeHtml(req.requestId)}"
+                              value="${escapeHtml(noteVal)}"
+                              placeholder="Optional review note…"
+                              ${busy ? 'disabled' : ''}
+                              class="flex-1 text-xs bg-surface-1 border border-line rounded-lg px-3 py-2 focus:border-brand-500 outline-none disabled:opacity-60"
+                            />
+                            <div class="flex items-center gap-2 shrink-0">
+                              <button
+                                type="button"
+                                data-review-admin-club-req="${escapeHtml(req.requestId)}"
+                                data-decision="APPROVED"
+                                ${busy ? 'disabled' : ''}
+                                class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white text-xs font-semibold px-3.5 min-h-9 rounded-lg cursor-pointer transition-colors"
+                              >
+                                <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                                <span>Approve</span>
+                              </button>
+                              <button
+                                type="button"
+                                data-review-admin-club-req="${escapeHtml(req.requestId)}"
+                                data-decision="REJECTED"
+                                ${busy ? 'disabled' : ''}
+                                class="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-xs font-semibold px-3.5 min-h-9 rounded-lg cursor-pointer transition-colors"
+                              >
+                                <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                                <span>Reject</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>`
+          }
         </div>
 
         <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5">
@@ -3140,6 +3599,9 @@
       error: null,
       followBusy: false,
       avatarBusy: false,
+      selectedDepartmentId: null,
+      majorBusy: false,
+      majorError: null,
     };
     state.userSearch.open = false;
     renderUserSearchDropdown();
@@ -3168,9 +3630,18 @@
         return;
       }
       state.profileView.profile = profile;
+      state.profileView.selectedDepartmentId = profile?.departmentId || '';
       state.profileView.posts = postsRes.posts || [];
       state.profileView.loading = false;
       state.profileView.error = null;
+      if (!state.departments.length) {
+        window.DataService.getDepartments()
+          .then((depts) => {
+            state.departments = depts || [];
+            renderShell();
+          })
+          .catch(() => {});
+      }
     } catch (err) {
       if (state.activeSection !== 'profile' || state.profileView.userId !== resolvedId) {
         return;
@@ -3295,10 +3766,44 @@
     }
   }
 
+  async function loadClubJoinRequests(clubId) {
+    state.clubDetail.joinRequestsLoading = true;
+    state.clubDetail.joinRequestsError = null;
+    renderShell();
+    try {
+      const items = await window.DataService.getClubJoinRequests(clubId, 'PENDING');
+      if (state.clubDetail.clubId !== clubId) return;
+      state.clubDetail.joinRequests = items || [];
+      if (state.clubDetail.club) {
+        state.clubDetail.club = {
+          ...state.clubDetail.club,
+          pendingRequestsCount: state.clubDetail.joinRequests.length,
+        };
+      }
+      state.clubs = state.clubs.map((c) =>
+        c.clubId === clubId
+          ? { ...c, pendingRequestsCount: state.clubDetail.joinRequests.length }
+          : c
+      );
+    } catch (err) {
+      if (state.clubDetail.clubId !== clubId) return;
+      state.clubDetail.joinRequestsError =
+        err?.message || 'Unable to load pending membership requests.';
+    } finally {
+      if (state.clubDetail.clubId === clubId) {
+        state.clubDetail.joinRequestsLoading = false;
+        renderShell();
+      }
+    }
+  }
+
   async function openClubDetail(clubId, subtab = 'posts', { replaceHistory = false } = {}) {
     closeChatStream();
     const existingClub = state.clubs.find((c) => c.clubId === clubId) || null;
-    const validSub = subtab === 'files' || subtab === 'members' ? subtab : 'posts';
+    const validSub =
+      subtab === 'files' || subtab === 'members' || subtab === 'requests'
+        ? subtab
+        : 'posts';
     state.activeSection = 'club_detail';
     state.clubDetail = {
       clubId,
@@ -3315,6 +3820,9 @@
       filesSource: 'all',
       members: [],
       membersLoading: true,
+      joinRequests: [],
+      joinRequestsLoading: Boolean(existingClub?.canManage || state.user?.role === 'ADMIN'),
+      joinRequestsError: null,
       events: [],
       newPostContent: '',
       newPostType: 'CLUB_EVENT',
@@ -3345,7 +3853,11 @@
       if (state.activeSection !== 'club_detail' || state.clubDetail.clubId !== clubId) {
         return;
       }
+      const canManage = Boolean(club?.canManage || state.user?.role === 'ADMIN');
       state.clubDetail.club = club;
+      if (state.clubDetail.subtab === 'requests' && !canManage) {
+        state.clubDetail.subtab = 'posts';
+      }
       state.clubDetail.posts = postsRes.posts || [];
       state.clubDetail.files = filesRes.files || [];
       state.clubDetail.members = membersRes.members || [];
@@ -3356,6 +3868,27 @@
       state.clubs = state.clubs.map((c) =>
         c.clubId === clubId ? { ...c, ...club } : c
       );
+
+      if (canManage) {
+        try {
+          const pendingRequests = await window.DataService.getClubJoinRequests(
+            clubId,
+            'PENDING'
+          );
+          if (state.activeSection === 'club_detail' && state.clubDetail.clubId === clubId) {
+            state.clubDetail.joinRequests = pendingRequests || [];
+            state.clubDetail.joinRequestsLoading = false;
+          }
+        } catch (reqErr) {
+          if (state.activeSection === 'club_detail' && state.clubDetail.clubId === clubId) {
+            state.clubDetail.joinRequestsLoading = false;
+            state.clubDetail.joinRequestsError =
+              reqErr?.message || 'Unable to load pending membership requests.';
+          }
+        }
+      } else {
+        state.clubDetail.joinRequestsLoading = false;
+      }
     } catch (err) {
       if (state.activeSection !== 'club_detail' || state.clubDetail.clubId !== clubId) {
         return;
@@ -3363,6 +3896,7 @@
       state.clubDetail.postsLoading = false;
       state.clubDetail.filesLoading = false;
       state.clubDetail.membersLoading = false;
+      state.clubDetail.joinRequestsLoading = false;
       state.clubDetail.postsError = err?.message || 'Unable to load student club.';
       state.clubDetail.filesError = err?.message || 'Unable to load club files.';
     }
@@ -3492,20 +4026,32 @@
         window.DataService.getClassGroups(),
         window.DataService.getClubs(),
         window.DataService.getEvents(),
+        window.DataService.getDepartments(),
       ];
       if (user.role === 'ADMIN') {
         requests.push(window.DataService.getAdminReports('PENDING'));
+        requests.push(window.DataService.getAdminClubRequests('PENDING'));
       }
 
-      const [postsRes, bookmarksRes, groups, clubs, events, adminReports] =
-        await Promise.all(requests);
+      const [
+        postsRes,
+        bookmarksRes,
+        groups,
+        clubs,
+        events,
+        departments,
+        adminReports,
+        adminClubRequests,
+      ] = await Promise.all(requests);
 
       state.posts = postsRes.posts || [];
       state.bookmarks = bookmarksRes.posts || [];
       state.classGroups = groups || [];
       state.clubs = clubs || [];
       state.events = events || [];
+      state.departments = departments || [];
       state.adminReports = adminReports || [];
+      state.adminClubRequests = adminClubRequests || [];
     } catch (err) {
       state.loadError = err?.message || 'Failed to load campus data.';
     } finally {
@@ -3826,7 +4372,9 @@
     if (clubTabBtn && state.activeSection === 'club_detail') {
       const rawTab = clubTabBtn.getAttribute('data-club-tab');
       const nextTab =
-        rawTab === 'files' || rawTab === 'members' ? rawTab : 'posts';
+        rawTab === 'files' || rawTab === 'members' || rawTab === 'requests'
+          ? rawTab
+          : 'posts';
       state.clubDetail.subtab = nextTab;
       const cid = state.clubDetail.clubId || '';
       updateBrowserUrl(
@@ -3838,6 +4386,8 @@
       renderShell();
       if (nextTab === 'files' && cid) {
         loadClubFiles(cid);
+      } else if (nextTab === 'requests' && cid) {
+        loadClubJoinRequests(cid);
       }
       return;
     }
@@ -3956,6 +4506,22 @@
       window.scrollTo({ top: 0 });
       if (section === 'bookmarks') {
         loadBookmarksOnly();
+      } else if (section === 'admin' && state.user?.role === 'ADMIN') {
+        state.adminClubRequestsLoading = true;
+        renderShell();
+        Promise.all([
+          window.DataService.getAdminReports('PENDING'),
+          window.DataService.getAdminClubRequests('PENDING'),
+        ])
+          .then(([reports, clubReqs]) => {
+            state.adminReports = reports || [];
+            state.adminClubRequests = clubReqs || [];
+          })
+          .catch(() => {})
+          .finally(() => {
+            state.adminClubRequestsLoading = false;
+            renderShell();
+          });
       }
       return;
     }
@@ -4171,7 +4737,10 @@
         loading: true,
         items: [],
         draft: '',
+        replyToCommentId: null,
+        replyDrafts: {},
         submitting: false,
+        submittingParentId: null,
         error: null,
       };
       renderShell();
@@ -4181,7 +4750,10 @@
           loading: false,
           items,
           draft: '',
+          replyToCommentId: null,
+          replyDrafts: {},
           submitting: false,
+          submittingParentId: null,
           error: null,
         };
       } catch (err) {
@@ -4189,11 +4761,44 @@
           loading: false,
           items: [],
           draft: '',
+          replyToCommentId: null,
+          replyDrafts: {},
           submitting: false,
+          submittingParentId: null,
           error: err?.message || 'Unable to load replies.',
         };
       }
       renderShell();
+      return;
+    }
+
+    const replyToCommentBtn = e.target.closest('[data-reply-to-comment]');
+    if (replyToCommentBtn) {
+      const commentId = replyToCommentBtn.getAttribute('data-reply-to-comment');
+      const postId = replyToCommentBtn.getAttribute('data-post-id');
+      const entry = state.expandedComments[postId];
+      if (!entry) return;
+      entry.replyToCommentId =
+        entry.replyToCommentId === commentId ? null : commentId;
+      entry.replyDrafts = entry.replyDrafts || {};
+      renderShell();
+      if (entry.replyToCommentId) {
+        const inputEl = document.querySelector(
+          `[data-nested-reply-input="${CSS.escape(commentId)}"]`
+        );
+        inputEl?.focus();
+      }
+      return;
+    }
+
+    const cancelNestedReplyBtn = e.target.closest('[data-cancel-nested-reply]');
+    if (cancelNestedReplyBtn) {
+      const postId = cancelNestedReplyBtn.getAttribute('data-cancel-nested-reply');
+      const entry = state.expandedComments[postId];
+      if (entry) {
+        entry.replyToCommentId = null;
+        renderShell();
+      }
       return;
     }
 
@@ -4249,6 +4854,10 @@
               isMember: false,
               membersCount: Math.max(0, (state.courseDetail.group.membersCount || 1) - 1),
             };
+            const myId = getCurrentUserId();
+            state.courseDetail.members = state.courseDetail.members.filter(
+              (m) => m.userId !== myId
+            );
           }
           showToast(`Left ${group.courseCode || 'class group'}.`);
         } else {
@@ -4264,6 +4873,14 @@
               isMember: true,
               membersCount: (state.courseDetail.group.membersCount || 0) + 1,
             };
+            window.DataService.getClassGroupMembers(groupId, { limit: 100 })
+              .then((res) => {
+                if (state.courseDetail.groupId === groupId) {
+                  state.courseDetail.members = res.members || [];
+                  renderShell();
+                }
+              })
+              .catch(() => {});
           }
           showToast(`Joined ${group.courseCode || 'class group'}.`);
         }
@@ -4418,6 +5035,110 @@
       return;
     }
 
+    const reviewClubJoinBtn = e.target.closest('[data-review-club-join]');
+    if (reviewClubJoinBtn) {
+      const requestId = reviewClubJoinBtn.getAttribute('data-review-club-join');
+      const clubId = reviewClubJoinBtn.getAttribute('data-club-id');
+      const decision = reviewClubJoinBtn.getAttribute('data-decision');
+      const studentName = reviewClubJoinBtn.getAttribute('data-student-name') || 'Student';
+      const busyKey = `join-req-${requestId}`;
+      if (!requestId || !clubId || !decision || state.busyIds.has(busyKey)) return;
+
+      state.busyIds.add(busyKey);
+      renderShell();
+      try {
+        await window.DataService.reviewClubJoinRequest(clubId, requestId, {
+          status: decision,
+        });
+        state.clubDetail.joinRequests = state.clubDetail.joinRequests.filter(
+          (r) => r.requestId !== requestId
+        );
+        const nextPendingCount = state.clubDetail.joinRequests.length;
+        if (decision === 'APPROVED') {
+          const [updatedClub, membersRes] = await Promise.all([
+            window.DataService.getClub(clubId),
+            window.DataService.getClubMembers(clubId, { limit: 100 }),
+          ]);
+          state.clubDetail.club = {
+            ...updatedClub,
+            pendingRequestsCount: nextPendingCount,
+          };
+          state.clubDetail.members = membersRes.members || [];
+          state.clubs = state.clubs.map((c) =>
+            c.clubId === clubId
+              ? { ...c, ...updatedClub, pendingRequestsCount: nextPendingCount }
+              : c
+          );
+          showToast(`${studentName} has been approved and added to the club.`);
+        } else {
+          if (state.clubDetail.club?.clubId === clubId) {
+            state.clubDetail.club = {
+              ...state.clubDetail.club,
+              pendingRequestsCount: nextPendingCount,
+            };
+          }
+          state.clubs = state.clubs.map((c) =>
+            c.clubId === clubId
+              ? { ...c, pendingRequestsCount: nextPendingCount }
+              : c
+          );
+          showToast(`Declined join request from ${studentName}.`);
+        }
+      } catch (err) {
+        showToast(err?.message || 'Unable to review membership request.', true);
+      } finally {
+        state.busyIds.delete(busyKey);
+        renderShell();
+      }
+      return;
+    }
+
+    const reviewAdminClubBtn = e.target.closest('[data-review-admin-club-req]');
+    if (reviewAdminClubBtn) {
+      const requestId = reviewAdminClubBtn.getAttribute('data-review-admin-club-req');
+      const decision = reviewAdminClubBtn.getAttribute('data-decision');
+      const busyKey = `admin-club-req-${requestId}`;
+      if (!requestId || !decision || state.busyIds.has(busyKey)) return;
+
+      const reqItem = state.adminClubRequests.find((r) => r.requestId === requestId);
+      const reviewNote = (state.adminClubRequestNotes[requestId] || '').trim() || null;
+
+      state.busyIds.add(busyKey);
+      renderShell();
+      try {
+        await window.DataService.reviewAdminClubRequest(requestId, {
+          status: decision,
+          reviewNote,
+        });
+        state.adminClubRequests = state.adminClubRequests.filter(
+          (r) => r.requestId !== requestId
+        );
+        delete state.adminClubRequestNotes[requestId];
+
+        if (decision === 'APPROVED') {
+          const refreshedClubs = await window.DataService.getClubs().catch(() => null);
+          if (Array.isArray(refreshedClubs)) {
+            state.clubs = refreshedClubs;
+          }
+          const clubName = reqItem?.proposedName || 'New club';
+          const presidentName = reqItem?.requester?.fullName || 'The requesting student';
+          showToast(
+            `"${clubName}" approved and created! ${presidentName} is now the club president.`
+          );
+        } else {
+          showToast(
+            `Rejected club proposal "${reqItem?.proposedName || 'request'}".`
+          );
+        }
+      } catch (err) {
+        showToast(err?.message || 'Unable to review club creation request.', true);
+      } finally {
+        state.busyIds.delete(busyKey);
+        renderShell();
+      }
+      return;
+    }
+
     const dismissBtn = e.target.closest('[data-dismiss-report]');
     if (dismissBtn) {
       const reportId = dismissBtn.getAttribute('data-dismiss-report');
@@ -4483,6 +5204,19 @@
     if (commentPostId && state.expandedComments[commentPostId]) {
       state.expandedComments[commentPostId].draft = e.target.value;
     }
+    const nestedParentId = e.target.getAttribute?.('data-nested-reply-input');
+    if (nestedParentId) {
+      const postId = e.target.getAttribute?.('data-post-id');
+      if (postId && state.expandedComments[postId]) {
+        state.expandedComments[postId].replyDrafts =
+          state.expandedComments[postId].replyDrafts || {};
+        state.expandedComments[postId].replyDrafts[nestedParentId] = e.target.value;
+      }
+    }
+    const clubReqNoteId = e.target.getAttribute?.('data-club-request-note');
+    if (clubReqNoteId) {
+      state.adminClubRequestNotes[clubReqNoteId] = e.target.value;
+    }
   });
 
   document.addEventListener('change', async (e) => {
@@ -4538,6 +5272,11 @@
         ].slice(0, 5);
         renderShell();
       }
+    }
+    if (e.target.id === 'profile-major-select') {
+      state.profileView.selectedDepartmentId = e.target.value;
+      state.profileView.majorError = null;
+      renderShell();
     }
     if (e.target.id === 'profile-avatar-input') {
       const file = e.target.files?.[0] || null;
@@ -5042,6 +5781,91 @@
         showToast(err?.message || 'Failed to publish post.', true);
       } finally {
         state.isPublishingPost = false;
+        renderShell();
+      }
+      return;
+    }
+
+    if (e.target.id === 'profile-major-form') {
+      e.preventDefault();
+      const pv = state.profileView;
+      const p = pv.profile;
+      if (!p || pv.majorBusy) return;
+      if (p.canChangeMajor === false && p.nextMajorChangeAt) {
+        pv.majorError = `You can only change your major once every 30 days. You can change your major again on ${formatFullDate(p.nextMajorChangeAt)}.`;
+        renderShell();
+        return;
+      }
+      const nextDeptId =
+        document.getElementById('profile-major-select')?.value ||
+        pv.selectedDepartmentId ||
+        '';
+      if (!nextDeptId) {
+        pv.majorError = 'Please select an academic major.';
+        renderShell();
+        return;
+      }
+      if (nextDeptId === (p.departmentId || '')) {
+        showToast('Your major is already set to this department.');
+        return;
+      }
+
+      pv.majorBusy = true;
+      pv.majorError = null;
+      renderShell();
+      try {
+        const updated = await window.DataService.updateMyProfile({
+          departmentId: nextDeptId,
+        });
+        pv.profile = updated;
+        pv.selectedDepartmentId = updated?.departmentId || nextDeptId;
+        syncCurrentUserMajor(updated);
+        showToast(
+          `Major updated to ${updated?.department?.name || 'selected department'}.`
+        );
+      } catch (err) {
+        pv.majorError = err?.message || 'Unable to update your major.';
+        showToast(pv.majorError, true);
+      } finally {
+        pv.majorBusy = false;
+        renderShell();
+      }
+      return;
+    }
+
+    const nestedReplyPostId = e.target.getAttribute?.('data-nested-reply-form');
+    if (nestedReplyPostId && state.expandedComments[nestedReplyPostId]) {
+      e.preventDefault();
+      const parentCommentId = e.target.getAttribute?.('data-parent-comment-id');
+      const entry = state.expandedComments[nestedReplyPostId];
+      const text = ((entry.replyDrafts && entry.replyDrafts[parentCommentId]) || '').trim();
+      if (!parentCommentId || !text || entry.submittingParentId) return;
+
+      entry.submittingParentId = parentCommentId;
+      entry.error = null;
+      renderShell();
+      try {
+        const created = await window.DataService.createPostComment(
+          nestedReplyPostId,
+          text,
+          parentCommentId
+        );
+        entry.items = [...entry.items, created];
+        if (entry.replyDrafts) {
+          delete entry.replyDrafts[parentCommentId];
+        }
+        entry.replyToCommentId = null;
+        syncPostInLists(nestedReplyPostId, (p) => ({
+          ...p,
+          stats: {
+            ...p.stats,
+            commentsCount: (p.stats?.commentsCount || 0) + 1,
+          },
+        }));
+      } catch (err) {
+        entry.error = err?.message || 'Failed to send reply.';
+      } finally {
+        entry.submittingParentId = null;
         renderShell();
       }
       return;

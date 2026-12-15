@@ -142,6 +142,7 @@ router.get(
         updated_at: Date | string;
         members_count: string;
         files_count: string;
+        pending_requests_count: string;
         is_member: boolean;
         can_manage: boolean;
         has_pending_request: boolean;
@@ -163,6 +164,9 @@ router.get(
                        )
                      )
                    )) AS files_count,
+                (SELECT COUNT(*)::text
+                 FROM club_join_requests pjr
+                 WHERE pjr.club_id = c.club_id AND pjr.status = 'PENDING') AS pending_requests_count,
                 EXISTS (
                   SELECT 1 FROM club_members m2
                   WHERE m2.club_id = c.club_id AND m2.user_id = $${userIdParamIdx} AND m2.status = 'ACTIVE'
@@ -185,26 +189,32 @@ router.get(
         [...params, userId, limit, offset]
       );
 
-      const clubs = listRes.rows.map((c) => ({
-        clubId: c.club_id,
-        name: c.name,
-        category: c.category,
-        description: c.description,
-        logoUrl: c.logo_url,
-        status: c.status,
-        membersCount: Number(c.members_count ?? 0),
-        filesCount: Number(c.files_count ?? 0),
-        isMember: Boolean(c.is_member),
-        canManage: req.user!.role === 'ADMIN' || Boolean(c.can_manage),
-        membershipStatus: c.is_member
-          ? 'ACTIVE'
-          : c.has_pending_request
-            ? 'PENDING'
-            : 'NONE',
-        createdBy: c.created_by,
-        createdAt: new Date(c.created_at).toISOString(),
-        updatedAt: new Date(c.updated_at).toISOString(),
-      }));
+      const clubs = listRes.rows.map((c) => {
+        const canManage = req.user!.role === 'ADMIN' || Boolean(c.can_manage);
+        return {
+          clubId: c.club_id,
+          name: c.name,
+          category: c.category,
+          description: c.description,
+          logoUrl: c.logo_url,
+          status: c.status,
+          membersCount: Number(c.members_count ?? 0),
+          filesCount: Number(c.files_count ?? 0),
+          pendingRequestsCount: canManage
+            ? Number(c.pending_requests_count ?? 0)
+            : 0,
+          isMember: Boolean(c.is_member),
+          canManage,
+          membershipStatus: c.is_member
+            ? 'ACTIVE'
+            : c.has_pending_request
+              ? 'PENDING'
+              : 'NONE',
+          createdBy: c.created_by,
+          createdAt: new Date(c.created_at).toISOString(),
+          updatedAt: new Date(c.updated_at).toISOString(),
+        };
+      });
 
       return sendPaginated(res, clubs, page, limit, totalCount);
     } catch (err) {
@@ -349,6 +359,7 @@ router.get(
         updated_at: Date | string;
         members_count: string;
         files_count: string;
+        pending_requests_count: string;
         is_member: boolean;
         can_manage: boolean;
         has_pending_request: boolean;
@@ -370,6 +381,9 @@ router.get(
                        )
                      )
                    )) AS files_count,
+                (SELECT COUNT(*)::text
+                 FROM club_join_requests pjr
+                 WHERE pjr.club_id = c.club_id AND pjr.status = 'PENDING') AS pending_requests_count,
                 EXISTS (
                   SELECT 1 FROM club_members m2
                   WHERE m2.club_id = c.club_id AND m2.user_id = $2 AND m2.status = 'ACTIVE'
@@ -395,6 +409,7 @@ router.get(
       }
 
       const c = clubRes.rows[0];
+      const canManage = req.user!.role === 'ADMIN' || Boolean(c.can_manage);
       return sendSuccess(res, {
         clubId: c.club_id,
         name: c.name,
@@ -404,8 +419,11 @@ router.get(
         status: c.status,
         membersCount: Number(c.members_count ?? 0),
         filesCount: Number(c.files_count ?? 0),
+        pendingRequestsCount: canManage
+          ? Number(c.pending_requests_count ?? 0)
+          : 0,
         isMember: Boolean(c.is_member),
-        canManage: req.user!.role === 'ADMIN' || Boolean(c.can_manage),
+        canManage,
         membershipStatus: c.is_member
           ? 'ACTIVE'
           : c.has_pending_request
@@ -1038,11 +1056,13 @@ router.get(
         username: string;
         student_id: string | null;
         avatar_url: string | null;
+        department_name: string | null;
         department_code: string | null;
       }>(
         `SELECT jr.request_id, jr.club_id, jr.user_id, jr.status,
                 jr.reviewed_by, jr.review_note, jr.submitted_at, jr.reviewed_at,
                 p.full_name, p.username, p.student_id, p.avatar_url,
+                d.name AS department_name,
                 d.code AS department_code
          FROM club_join_requests jr
          INNER JOIN profiles p ON p.user_id = jr.user_id
@@ -1069,6 +1089,7 @@ router.get(
           username: r.username,
           studentId: r.student_id,
           avatarUrl: r.avatar_url,
+          departmentName: r.department_name,
           departmentCode: r.department_code,
         },
       }));

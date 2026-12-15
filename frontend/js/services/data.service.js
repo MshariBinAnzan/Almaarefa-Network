@@ -82,8 +82,11 @@
       return res.data || [];
     },
 
-    async createPostComment(postId, content) {
-      const res = await api().post(`/posts/${postId}/comments`, { content });
+    async createPostComment(postId, content, parentCommentId = null) {
+      const res = await api().post(`/posts/${postId}/comments`, {
+        content,
+        ...(parentCommentId ? { parentCommentId } : {}),
+      });
       return res.data;
     },
 
@@ -302,6 +305,24 @@
       return res.data;
     },
 
+    async getClubJoinRequests(clubId, status = 'PENDING') {
+      const res = await api().get(
+        `/clubs/${encodeURIComponent(clubId)}/join-requests${toQuery({ status })}`
+      );
+      return res.data || [];
+    },
+
+    async reviewClubJoinRequest(clubId, requestId, { status, reviewNote = null }) {
+      const res = await api().patch(
+        `/clubs/${encodeURIComponent(clubId)}/join-requests/${encodeURIComponent(requestId)}`,
+        {
+          status,
+          ...(reviewNote ? { reviewNote } : {}),
+        }
+      );
+      return res.data;
+    },
+
     async getEvents({ from, to, clubId, classGroupId } = {}) {
       const res = await api().get(`/events${toQuery({ from, to, clubId, classGroupId })}`);
       return res.data || [];
@@ -366,6 +387,24 @@
     async getAdminReports(status = 'PENDING', page = 1, limit = 20) {
       const res = await api().get(`/admin/reports${toQuery({ status, page, limit })}`);
       return res.data || [];
+    },
+
+    async getAdminClubRequests(status = 'PENDING', page = 1, limit = 50) {
+      const res = await api().get(
+        `/admin/club-requests${toQuery({ status, page, limit })}`
+      );
+      return res.data || [];
+    },
+
+    async reviewAdminClubRequest(requestId, { status, reviewNote = null }) {
+      const res = await api().patch(
+        `/admin/club-requests/${encodeURIComponent(requestId)}`,
+        {
+          status,
+          ...(reviewNote ? { reviewNote } : {}),
+        }
+      );
+      return res.data;
     },
 
     async moderateReport({ reportId, postId, actionType, reason, suspendUser = false }) {

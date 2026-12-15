@@ -150,6 +150,11 @@ const createCommentSchema = z.object({
     .trim()
     .min(1, 'Comment content cannot be empty')
     .max(3000, 'Comment content cannot exceed 3000 characters'),
+  parentCommentId: z
+    .string()
+    .uuid('parentCommentId must be a valid UUID')
+    .nullable()
+    .optional(),
 });
 
 const reactionSchema = z.object({
@@ -940,6 +945,7 @@ router.get(
       const listRes = await db.query<{
         comment_id: string;
         post_id: string;
+        parent_comment_id: string | null;
         author_id: string;
         content: string;
         created_at: Date | string;
@@ -950,7 +956,7 @@ router.get(
         department_code: string | null;
         is_verified: boolean;
       }>(
-        `SELECT c.comment_id, c.post_id, c.author_id, c.content, c.created_at, c.updated_at,
+        `SELECT c.comment_id, c.post_id, c.parent_comment_id, c.author_id, c.content, c.created_at, c.updated_at,
                 pr.full_name, pr.username, pr.avatar_url,
                 d.code AS department_code,
                 u.is_verified
@@ -966,6 +972,7 @@ router.get(
       const comments = listRes.rows.map((c) => ({
         commentId: c.comment_id,
         postId: c.post_id,
+        parentCommentId: c.parent_comment_id ?? null,
         author: {
           userId: c.author_id,
           fullName: c.full_name,
@@ -995,7 +1002,7 @@ router.post(
     try {
       const { postId } = req.params;
       const userId = req.user!.userId;
-      const { content } = req.body;
+      const { content, parentCommentId } = req.body;
 
       const moderationFilter =
         req.user!.role === 'ADMIN' ? '' : "AND moderation_status = 'APPROVED'";
@@ -1010,18 +1017,36 @@ router.post(
         throw new NotFoundError('Post not found.');
       }
 
+      let parentCommentAuthorId: string | null = null;
+      if (parentCommentId) {
+        const parentRes = await db.query<{
+          comment_id: string;
+          author_id: string;
+        }>(
+          `SELECT comment_id, author_id
+           FROM post_comments
+           WHERE comment_id = $1 AND post_id = $2 AND is_deleted = FALSE`,
+          [parentCommentId, postId]
+        );
+        if (parentRes.rowCount === 0) {
+          throw new NotFoundError('Parent comment not found.');
+        }
+        parentCommentAuthorId = parentRes.rows[0].author_id;
+      }
+
       const inserted = await db.query<{
         comment_id: string;
         post_id: string;
+        parent_comment_id: string | null;
         author_id: string;
         content: string;
         created_at: Date | string;
         updated_at: Date | string;
       }>(
-        `INSERT INTO post_comments (post_id, author_id, content)
-         VALUES ($1, $2, $3)
-         RETURNING comment_id, post_id, author_id, content, created_at, updated_at`,
-        [postId, userId, content]
+        `INSERT INTO post_comments (post_id, author_id, parent_comment_id, content)
+         VALUES ($1, $2, $3, $4)
+         RETURNING comment_id, post_id, parent_comment_id, author_id, content, created_at, updated_at`,
+        [postId, userId, parentCommentId ?? null, content]
       );
 
       const c = inserted.rows[0];
@@ -1042,8 +1067,19 @@ router.post(
       );
       const author = authorRes.rows[0];
 
+      if (parentCommentAuthorId && parentCommentAuthorId !== userId) {
+        await notificationsService.createNotification({
+          userId: parentCommentAuthorId,
+          type: 'THREAD_REPLY',
+          title: 'New Reply to Your Comment',
+          message: `${author.full_name} replied to your comment: "${content.slice(0, 80)}"`,
+          referenceType: 'POST',
+          referenceId: postId,
+        });
+      }
+
       const postAuthorId = postRes.rows[0].author_id;
-      if (postAuthorId !== userId) {
+      if (postAuthorId !== userId && postAuthorId !== parentCommentAuthorId) {
         await notificationsService.createNotification({
           userId: postAuthorId,
           type: 'THREAD_REPLY',
@@ -1057,6 +1093,7 @@ router.post(
       return sendCreated(res, {
         commentId: c.comment_id,
         postId: c.post_id,
+        parentCommentId: c.parent_comment_id ?? null,
         author: {
           userId,
           fullName: author.full_name,

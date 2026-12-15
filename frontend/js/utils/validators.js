@@ -22,8 +22,8 @@ window.Validators = {
   validateStudentId(studentId) {
     const trimmed = (studentId || '').trim();
     if (!trimmed) return 'Student ID is required.';
-    if (!/^\d{7,10}$/.test(trimmed)) {
-      return 'Student ID must be 7 to 10 digits (e.g., 202110234).';
+    if (!/^\d{4}20\d{3}$/.test(trimmed)) {
+      return 'Invalid Student ID.';
     }
     return null;
   },

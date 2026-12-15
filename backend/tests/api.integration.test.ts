@@ -77,7 +77,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         universityEmail: 'outsider@gmail.com',
         password: 'StrongPassword123!',
         fullName: 'External User',
-        studentId: '202199999',
+        studentId: '202120999',
         departmentId: SEED_IDS.deptCs,
       });
 
@@ -99,7 +99,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         universityEmail: 's123456@student.um.edu.sa',
         password: 'StrongPassword123!',
         fullName: 'Turki Al-Harbi',
-        studentId: '202110234',
+        studentId: '202120234',
         departmentId: SEED_IDS.deptCs,
       });
 
@@ -113,7 +113,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         requiresOtpVerification: true,
         profile: {
           fullName: 'Turki Al-Harbi',
-          studentId: '202110234',
+          studentId: '202120234',
           username: 's123456',
         },
       });
@@ -157,7 +157,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         universityEmail: 's123456@student.um.edu.sa',
         password: 'StrongPassword123!',
         fullName: 'Turki Duplicate',
-        studentId: '202110999',
+        studentId: '202120888',
         departmentId: SEED_IDS.deptCs,
       });
 
@@ -2081,6 +2081,270 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       expect(leaderClubIds).toEqual(
         expect.arrayContaining([SEED_IDS.clubAi, SEED_IDS.clubCyber])
       );
+    });
+  });
+
+  // ==========================================================================
+  // 14. FEATURE UPDATES: STUDENT ID VALIDATION, MAJOR COOLDOWN, NESTED REPLIES,
+  //     ADMIN CLUB APPROVAL & PRESIDENT MEMBER APPROVAL
+  // ==========================================================================
+  describe('14. Student ID Validation, 30-Day Major Cooldown, Nested Replies & Club Approvals', () => {
+    it('Silently enforces Student ID regex ^\\d{4}20\\d{3}$ with generic error message', async () => {
+      const invalidIds = ['202110234', '12342012', '1234201234', 'abcd20123', '202199234'];
+      for (const badId of invalidIds) {
+        const res = await request(app).post('/api/v1/auth/register').send({
+          universityEmail: `check_${badId}@student.um.edu.sa`,
+          password: 'StrongPassword123!',
+          fullName: 'Validation Student',
+          studentId: badId,
+          departmentId: SEED_IDS.deptCs,
+        });
+        expect(res.status).toBe(422);
+        expect(res.body.error.code).toBe('VALIDATION_FAILED');
+        expect(res.body.error.details).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({
+              field: 'studentId',
+              issue: 'Invalid Student ID.',
+            }),
+          ])
+        );
+        // Ensure no pattern hint is revealed
+        expect(JSON.stringify(res.body)).not.toContain('20');
+        expect(JSON.stringify(res.body)).not.toContain('9 digits');
+      }
+
+      const validRes = await request(app).post('/api/v1/auth/register').send({
+        universityEmail: 'valid_sid_check@student.um.edu.sa',
+        password: 'StrongPassword123!',
+        fullName: 'Valid ID Student',
+        studentId: '445520789',
+        departmentId: SEED_IDS.deptCs,
+      });
+      expect(validRes.status).toBe(201);
+      expect(validRes.body.data.profile.studentId).toBe('445520789');
+    });
+
+    it('Enforces 30-day cooldown on major/department changes while allowing other profile updates', async () => {
+      // Initial major change succeeds
+      const firstChange = await request(app)
+        .patch('/api/v1/profiles/me')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ departmentId: SEED_IDS.deptIs });
+
+      expect(firstChange.status).toBe(200);
+      expect(firstChange.body.data.departmentId).toBe(SEED_IDS.deptIs);
+      expect(firstChange.body.data.majorUpdatedAt).toBeTruthy();
+      expect(firstChange.body.data.nextMajorChangeAt).toBeTruthy();
+      expect(firstChange.body.data.canChangeMajor).toBe(false);
+
+      // Updating bio without changing major still succeeds during cooldown
+      const bioUpdate = await request(app)
+        .patch('/api/v1/profiles/me')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ bio: 'Updated bio during major cooldown.' });
+      expect(bioUpdate.status).toBe(200);
+      expect(bioUpdate.body.data.bio).toBe('Updated bio during major cooldown.');
+
+      // Immediate second major change is blocked with 403 MAJOR_CHANGE_COOLDOWN
+      const blockedChange = await request(app)
+        .patch('/api/v1/profiles/me')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ departmentId: SEED_IDS.deptMed });
+
+      expect(blockedChange.status).toBe(403);
+      expect(blockedChange.body.error.code).toBe('MAJOR_CHANGE_COOLDOWN');
+      expect(blockedChange.body.error.message).toContain('30 days');
+
+      // Backdate major_updated_at by 31 days and verify change is allowed again
+      await db.query(
+        `UPDATE profiles SET major_updated_at = CURRENT_TIMESTAMP - INTERVAL '31 days' WHERE user_id = $1`,
+        [registeredUserId]
+      );
+
+      const afterCooldown = await request(app)
+        .patch('/api/v1/profiles/me')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ departmentId: SEED_IDS.deptCs });
+      expect(afterCooldown.status).toBe(200);
+      expect(afterCooldown.body.data.departmentId).toBe(SEED_IDS.deptCs);
+      expect(afterCooldown.body.data.canChangeMajor).toBe(false);
+    });
+
+    it('Supports multi-level nested replies on posts via parentCommentId', async () => {
+      const postRes = await request(app)
+        .post('/api/v1/posts')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          postType: 'GENERAL',
+          content: 'Discussion post for testing nested threaded replies.',
+        });
+      expect(postRes.status).toBe(201);
+      const threadPostId = postRes.body.data.postId;
+
+      // Top-level comment by Sarah
+      const c1 = await request(app)
+        .post(`/api/v1/posts/${threadPostId}/comments`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`)
+        .send({ content: 'Top-level comment from Sarah.' });
+      expect(c1.status).toBe(201);
+      expect(c1.body.data.parentCommentId).toBeNull();
+      const c1Id = c1.body.data.commentId;
+
+      // Reply to Sarah's comment by student
+      const c2 = await request(app)
+        .post(`/api/v1/posts/${threadPostId}/comments`)
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          content: 'Direct reply to Sarah.',
+          parentCommentId: c1Id,
+        });
+      expect(c2.status).toBe(201);
+      expect(c2.body.data.parentCommentId).toBe(c1Id);
+      const c2Id = c2.body.data.commentId;
+
+      // Nested reply to student's reply by leader
+      const c3 = await request(app)
+        .post(`/api/v1/posts/${threadPostId}/comments`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`)
+        .send({
+          content: 'Nested reply to the reply!',
+          parentCommentId: c2Id,
+        });
+      expect(c3.status).toBe(201);
+      expect(c3.body.data.parentCommentId).toBe(c2Id);
+
+      // Invalid parentCommentId from another post is rejected
+      const badParent = await request(app)
+        .post(`/api/v1/posts/${threadPostId}/comments`)
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          content: 'Should fail',
+          parentCommentId: '00000000-0000-4000-8000-000000000000',
+        });
+      expect(badParent.status).toBe(404);
+
+      const listRes = await request(app)
+        .get(`/api/v1/posts/${threadPostId}/comments`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(listRes.status).toBe(200);
+      expect(listRes.body.data).toHaveLength(3);
+      expect(listRes.body.data[0].parentCommentId).toBeNull();
+      expect(listRes.body.data[1].parentCommentId).toBe(c1Id);
+      expect(listRes.body.data[2].parentCommentId).toBe(c2Id);
+    });
+
+    it('Lets admin approve/reject club creation requests and lets new club president manage join requests', async () => {
+      // Student submits two club proposals
+      const propApprove = await request(app)
+        .post('/api/v1/clubs/request')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          proposedName: 'Almaarefa Data Science Society',
+          category: 'Technology',
+          description: 'A student-led community exploring data analytics and statistics.',
+        });
+      expect(propApprove.status).toBe(201);
+      const approveReqId = propApprove.body.data.requestId;
+
+      const propReject = await request(app)
+        .post('/api/v1/clubs/request')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          proposedName: 'Unapproved Test Club',
+          category: 'General',
+          description: 'A proposal that the administrator will reject during review.',
+        });
+      expect(propReject.status).toBe(201);
+      const rejectReqId = propReject.body.data.requestId;
+
+      // Admin views pending club creation requests
+      const pendingList = await request(app)
+        .get('/api/v1/admin/club-requests?status=PENDING')
+        .set('Authorization', `Bearer ${adminAccessToken}`);
+      expect(pendingList.status).toBe(200);
+      expect(pendingList.body.data.map((r: { requestId: string }) => r.requestId)).toEqual(
+        expect.arrayContaining([approveReqId, rejectReqId])
+      );
+
+      // Admin rejects one
+      const rejectRes = await request(app)
+        .patch(`/api/v1/admin/club-requests/${rejectReqId}`)
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({ status: 'REJECTED', reviewNote: 'Duplicate scope.' });
+      expect(rejectRes.status).toBe(200);
+      expect(rejectRes.body.data.status).toBe('REJECTED');
+      expect(rejectRes.body.data.createdClubId).toBeNull();
+
+      // Admin approves the other -> auto-creates club & assigns student as PRESIDENT
+      const approveRes = await request(app)
+        .patch(`/api/v1/admin/club-requests/${approveReqId}`)
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({ status: 'APPROVED' });
+      expect(approveRes.status).toBe(200);
+      const newClubId = approveRes.body.data.createdClubId;
+      expect(newClubId).toBeTruthy();
+
+      const membersRes = await request(app)
+        .get(`/api/v1/clubs/${newClubId}/members`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(membersRes.status).toBe(200);
+      expect(membersRes.body.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            userId: registeredUserId,
+            memberRole: 'PRESIDENT',
+          }),
+        ])
+      );
+
+      // Sarah and Leader request to join the new club
+      const sarahJoin = await request(app)
+        .post(`/api/v1/clubs/${newClubId}/join`)
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(sarahJoin.status).toBe(201);
+
+      const leaderJoin = await request(app)
+        .post(`/api/v1/clubs/${newClubId}/join`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`);
+      expect(leaderJoin.status).toBe(201);
+
+      // New president sees pending join requests and pendingRequestsCount = 2
+      const clubDetailForPres = await request(app)
+        .get(`/api/v1/clubs/${newClubId}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(clubDetailForPres.status).toBe(200);
+      expect(clubDetailForPres.body.data.canManage).toBe(true);
+      expect(clubDetailForPres.body.data.pendingRequestsCount).toBe(2);
+
+      const joinReqs = await request(app)
+        .get(`/api/v1/clubs/${newClubId}/join-requests?status=PENDING`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(joinReqs.status).toBe(200);
+      expect(joinReqs.body.data).toHaveLength(2);
+
+      // President approves Sarah and declines Leader
+      const approveSarah = await request(app)
+        .patch(`/api/v1/clubs/${newClubId}/join-requests/${sarahJoin.body.data.requestId}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ status: 'APPROVED' });
+      expect(approveSarah.status).toBe(200);
+
+      const declineLeader = await request(app)
+        .patch(`/api/v1/clubs/${newClubId}/join-requests/${leaderJoin.body.data.requestId}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ status: 'REJECTED' });
+      expect(declineLeader.status).toBe(200);
+
+      // Verify Sarah is in active members and Leader is not
+      const updatedMembers = await request(app)
+        .get(`/api/v1/clubs/${newClubId}/members`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      const memberUserIds = updatedMembers.body.data.map(
+        (m: { userId: string }) => m.userId
+      );
+      expect(memberUserIds).toContain(SEED_IDS.userSarah);
+      expect(memberUserIds).not.toContain(SEED_IDS.userLeader);
     });
   });
 });
