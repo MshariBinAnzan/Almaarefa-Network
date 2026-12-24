@@ -30,23 +30,37 @@
 
   window.AuthService.redirectIfAuthenticated();
 
-  let unconfirmedEmail = '';
+  const t = (k, p) => (window.I18n ? window.I18n.t(k, p) : k);
 
-  const params = new URLSearchParams(window.location.search);
-  if (params.get('session') === 'expired' && errorBox) {
-    errorBox.textContent = 'Your session has expired. Please sign in again.';
-    errorBox.classList.remove('hidden');
-  } else if (params.get('registered') === 'confirm' && noticeBox) {
-    noticeBox.textContent =
-      'Account created! Please check your @student.um.edu.sa inbox to verify your email before signing in.';
-    noticeBox.classList.remove('hidden');
-  } else if (params.get('reset') === 'success' && noticeBox) {
-    noticeBox.textContent =
-      'Your password has been reset successfully. You can now sign in with your new password.';
-    noticeBox.classList.remove('hidden');
+  let unconfirmedEmail = '';
+  let lastNoticeKey = null;
+  let lastErrorKey = null;
+
+  function applyUrlNotices() {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('session') === 'expired' && errorBox) {
+      lastErrorKey = 'auth.sessionExpired';
+      errorBox.textContent = t(lastErrorKey);
+      errorBox.classList.remove('hidden');
+    } else if (params.get('registered') === 'confirm' && noticeBox) {
+      lastNoticeKey = 'auth.registeredConfirm';
+      noticeBox.textContent = t(lastNoticeKey);
+      noticeBox.classList.remove('hidden');
+    } else if (params.get('reset') === 'success' && noticeBox) {
+      lastNoticeKey = 'auth.resetSuccessNotice';
+      noticeBox.textContent = t(lastNoticeKey);
+      noticeBox.classList.remove('hidden');
+    } else if (params.get('deactivated') === '1' && noticeBox) {
+      lastNoticeKey = 'auth.deactivatedNotice';
+      noticeBox.textContent = t(lastNoticeKey);
+      noticeBox.classList.remove('hidden');
+    }
   }
+  applyUrlNotices();
 
   function clearMessages() {
+    lastNoticeKey = null;
+    lastErrorKey = null;
     if (errorBox) {
       errorBox.textContent = '';
       errorBox.classList.add('hidden');
@@ -56,7 +70,7 @@
       noticeBox.classList.add('hidden');
     }
     if (emailErrEl) {
-      emailErrEl.innerHTML = 'Must end with <strong>@student.um.edu.sa</strong>';
+      emailErrEl.innerHTML = t('auth.emailMustEndWith');
       emailErrEl.className = 'mt-1 text-[11px] text-slate-500';
     }
     if (passErrEl) {
@@ -80,9 +94,22 @@
   function setSubmitting(loading) {
     if (submitBtn) submitBtn.disabled = loading;
     if (btnLabel) {
-      btnLabel.textContent = loading ? 'Signing in…' : 'Sign In to Campus Network';
+      btnLabel.textContent = loading ? t('auth.signingIn') : t('auth.signInSubmit');
     }
   }
+
+  window.addEventListener('almaarefa:lang-change', () => {
+    if (lastNoticeKey && noticeBox && !noticeBox.classList.contains('hidden')) {
+      noticeBox.textContent = t(lastNoticeKey);
+    }
+    if (lastErrorKey && errorBox && !errorBox.classList.contains('hidden')) {
+      errorBox.textContent = t(lastErrorKey);
+    }
+    if (emailErrEl && !emailErrEl.classList.contains('text-red-700')) {
+      emailErrEl.innerHTML = t('auth.emailMustEndWith');
+    }
+    setSubmitting(Boolean(submitBtn?.disabled));
+  });
 
   emailInput?.addEventListener('input', clearMessages);
   passInput?.addEventListener('input', clearMessages);
@@ -111,7 +138,7 @@
     e.preventDefault();
     clearMessages();
 
-    const emailErr = window.Validators.validateUniversityEmail(emailInput.value);
+    const emailErr = window.Validators.validateLoginEmail(emailInput.value);
     if (emailErr) {
       emailErrEl.textContent = emailErr;
       emailErrEl.className = 'mt-1.5 text-xs text-red-700 font-medium';
@@ -120,7 +147,7 @@
     }
 
     if (!passInput.value) {
-      passErrEl.textContent = 'Password is required.';
+      passErrEl.textContent = t('validators.passwordRequired');
       passErrEl.classList.remove('hidden');
       passInput.focus();
       return;
@@ -144,12 +171,12 @@
             universityEmail: unconfirmedEmail,
           });
           if (resendRes?.devOtpCode && devOtpHint) {
-            devOtpHint.innerHTML = `<strong>Local Dev Mode OTP:</strong> <code class="font-mono font-bold px-1.5 py-0.5 rounded bg-surface-1 border border-blue-200">${window.Validators.escapeHtml(resendRes.devOtpCode)}</code>`;
+            devOtpHint.innerHTML = `<strong>${t('auth.localDevOtpLabel')}</strong> <code class="font-mono font-bold px-1.5 py-0.5 rounded bg-surface-1 border border-blue-200">${window.Validators.escapeHtml(resendRes.devOtpCode)}</code>`;
             devOtpHint.classList.remove('hidden');
           }
           if (noticeBox) {
-            noticeBox.textContent =
-              'Your email is not verified yet. Enter the OTP code sent to your university email.';
+            lastNoticeKey = 'auth.emailNotConfirmedOtp';
+            noticeBox.textContent = t(lastNoticeKey);
             noticeBox.classList.remove('hidden');
           }
         } catch {
@@ -177,7 +204,7 @@
 
       if (errorBox) {
         errorBox.textContent =
-          err?.message || 'Unable to sign in. Please verify your credentials.';
+          err?.message || t('auth.unableSignIn');
         errorBox.classList.remove('hidden');
       }
       setSubmitting(false);
@@ -189,7 +216,7 @@
     clearMessages();
 
     const email = (forgotEmailInput?.value || '').trim().toLowerCase();
-    const emailErr = window.Validators.validateUniversityEmail(email);
+    const emailErr = window.Validators.validateLoginEmail(email);
     if (emailErr) {
       if (errorBox) {
         errorBox.textContent = emailErr;
@@ -200,28 +227,28 @@
     }
 
     if (forgotSubmitBtn) forgotSubmitBtn.disabled = true;
-    if (forgotBtnLabel) forgotBtnLabel.textContent = 'Sending Reset Link…';
+    if (forgotBtnLabel) forgotBtnLabel.textContent = t('auth.sendingResetLink');
     try {
       const res = await window.AuthService.forgotPassword({
         universityEmail: email,
       });
       if (noticeBox) {
-        noticeBox.textContent =
-          'If an account exists for that email, a password reset link has been sent to your inbox.';
+        lastNoticeKey = 'auth.resetLinkSent';
+        noticeBox.textContent = t(lastNoticeKey);
         noticeBox.classList.remove('hidden');
       }
       if (res?.devResetUrl && devResetHint) {
-        devResetHint.innerHTML = `<strong>Local Dev Mode Reset Link:</strong> <a href="${window.Validators.escapeHtml(res.devResetUrl)}" class="font-semibold underline break-all">Open Reset Password Page</a>`;
+        devResetHint.innerHTML = `<strong>${t('auth.localDevResetLabel')}</strong> <a href="${window.Validators.escapeHtml(res.devResetUrl)}" class="font-semibold underline break-all">${t('auth.openResetPage')}</a>`;
         devResetHint.classList.remove('hidden');
       }
     } catch (err) {
       if (errorBox) {
-        errorBox.textContent = err?.message || 'Unable to send password reset email.';
+        errorBox.textContent = err?.message || t('auth.unableResetEmail');
         errorBox.classList.remove('hidden');
       }
     } finally {
       if (forgotSubmitBtn) forgotSubmitBtn.disabled = false;
-      if (forgotBtnLabel) forgotBtnLabel.textContent = 'Send Password Reset Link';
+      if (forgotBtnLabel) forgotBtnLabel.textContent = t('auth.sendResetLink');
     }
   });
 
@@ -234,16 +261,17 @@
         universityEmail: unconfirmedEmail,
       });
       if (res?.devOtpCode && devOtpHint) {
-        devOtpHint.innerHTML = `<strong>Local Dev Mode OTP:</strong> <code class="font-mono font-bold px-1.5 py-0.5 rounded bg-surface-1 border border-blue-200">${window.Validators.escapeHtml(res.devOtpCode)}</code>`;
+        devOtpHint.innerHTML = `<strong>${t('auth.localDevOtpLabel')}</strong> <code class="font-mono font-bold px-1.5 py-0.5 rounded bg-surface-1 border border-blue-200">${window.Validators.escapeHtml(res.devOtpCode)}</code>`;
         devOtpHint.classList.remove('hidden');
       }
       if (noticeBox) {
-        noticeBox.textContent = 'A fresh OTP code has been sent to your email.';
+        lastNoticeKey = 'auth.freshOtpSent';
+        noticeBox.textContent = t(lastNoticeKey);
         noticeBox.classList.remove('hidden');
       }
     } catch (err) {
       if (errorBox) {
-        errorBox.textContent = err?.message || 'Failed to resend OTP code.';
+        errorBox.textContent = err?.message || t('auth.failedResendOtp');
         errorBox.classList.remove('hidden');
       }
     } finally {
@@ -258,14 +286,15 @@
     const code = (otpCodeInput?.value || '').trim();
     if (!code || code.length < 4) {
       if (errorBox) {
-        errorBox.textContent = 'Please enter the verification code sent to your email.';
+        lastErrorKey = 'auth.enterOtpError';
+        errorBox.textContent = t(lastErrorKey);
         errorBox.classList.remove('hidden');
       }
       return;
     }
 
     if (otpSubmitBtn) otpSubmitBtn.disabled = true;
-    if (otpBtnLabel) otpBtnLabel.textContent = 'Verifying…';
+    if (otpBtnLabel) otpBtnLabel.textContent = t('auth.verifying');
     try {
       await window.AuthService.verifyOtp({
         universityEmail: unconfirmedEmail,
@@ -274,11 +303,11 @@
       window.location.href = '/index.html';
     } catch (err) {
       if (errorBox) {
-        errorBox.textContent = err?.message || 'Invalid or expired verification code.';
+        errorBox.textContent = err?.message || t('auth.invalidOtpError');
         errorBox.classList.remove('hidden');
       }
       if (otpSubmitBtn) otpSubmitBtn.disabled = false;
-      if (otpBtnLabel) otpBtnLabel.textContent = 'Verify Email & Sign In';
+      if (otpBtnLabel) otpBtnLabel.textContent = t('auth.verifyAndSignIn');
     }
   });
 })();

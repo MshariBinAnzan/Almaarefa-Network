@@ -10,11 +10,23 @@ window.tailwind = window.tailwind || {};
 window.tailwind.config = {
   theme: {
     extend: {
+      fontFamily: {
+        sans: [
+          '"Plus Jakarta Sans"',
+          '"IBM Plex Sans Arabic"',
+          'system-ui',
+          '-apple-system',
+          'BlinkMacSystemFont',
+          'sans-serif',
+        ],
+      },
       colors: {
         // Card surface alias (kept as `white` so existing bg-white classes theme correctly)
         white: oklchVar('--c-white'),
+        truewhite: '#FFFFFF',
         slate: scale('slate', STEPS),
         brand: scale('brand', STEPS),
+        gold: scale('gold', STEPS),
 
         // Elevation ladder: page base -> card -> sub-card -> popover / active pill
         surface: {

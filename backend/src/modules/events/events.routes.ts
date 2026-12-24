@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { db } from '../../config/db.js';
-import { authenticate } from '../../middlewares/auth.js';
+import { authenticate, requireCanWrite } from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
 import {
   ConflictError,
@@ -259,6 +259,7 @@ router.get(
 router.post(
   '/',
   authenticate,
+  requireCanWrite,
   validate({ body: createEventSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -370,22 +371,24 @@ router.post(
 
       // Notify active club members when a club event is created
       if (clubId && club) {
-        await db.query(
-          `INSERT INTO notifications (user_id, type, title, message, reference_type, reference_id)
-           SELECT m.user_id, 'CLUB_EVENT', $3, $4, 'EVENT', $5
-           FROM club_members m
-           LEFT JOIN notification_preferences np ON np.user_id = m.user_id
-           WHERE m.club_id = $1
-             AND m.status = 'ACTIVE'
-             AND m.user_id != $2
-             AND COALESCE(np.club_events, TRUE) = TRUE`,
-          [
-            clubId,
-            userId,
-            `New Event: ${title}`,
-            `${club.name} scheduled "${title}" at ${location || 'Campus'}.`,
-            ev.event_id,
-          ]
+        await db.runAsSystem(() =>
+          db.query(
+            `INSERT INTO notifications (user_id, type, title, message, reference_type, reference_id)
+             SELECT m.user_id, 'CLUB_EVENT', $3, $4, 'EVENT', $5
+             FROM club_members m
+             LEFT JOIN notification_preferences np ON np.user_id = m.user_id
+             WHERE m.club_id = $1
+               AND m.status = 'ACTIVE'
+               AND m.user_id != $2
+               AND COALESCE(np.club_events, TRUE) = TRUE`,
+            [
+              clubId,
+              userId,
+              `New Event: ${title}`,
+              `${club.name} scheduled "${title}" at ${location || 'Campus'}.`,
+              ev.event_id,
+            ]
+          )
         );
       }
 
@@ -410,6 +413,7 @@ router.post(
 router.patch(
   '/:eventId',
   authenticate,
+  requireCanWrite,
   validate({ body: updateEventSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {

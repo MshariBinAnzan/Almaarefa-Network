@@ -10,6 +10,7 @@
 ## 1. Executive Summary & Core Philosophy
 
 To build **Almaarefa Network** concurrently without collision, both developers must adhere to **Contract-First Development**:
+
 1. **The API Contract is Immutable without Mutual Agreement:** Any change to an endpoint, request payload, query parameter, or response schema must be agreed upon by both developers before code is written.
 2. **Decoupled Development via Mocking:** The frontend developer must never be blocked waiting for backend endpoints. Frontend builds against typed mock data (or Mock Service Worker) mirroring this document's exact JSON contracts.
 3. **Single Source of Truth for Data Models:** All entities originate from the database schema (`schema.sql`) and are reflected directly in shared TypeScript interfaces.
@@ -24,6 +25,7 @@ To build **Almaarefa Network** concurrently without collision, both developers m
 To keep code synchronized, use either a **Monorepo** (recommended for two students) or **Coordinated Polyrepos**.
 
 ### Recommended Monorepo Structure
+
 ```text
 almaarefa-network/
 ├── .github/
@@ -62,9 +64,10 @@ almaarefa-network/
 ## 3. Git Workflow & Anti-Conflict Rules
 
 ### 3.1 Branching Strategy
+
 * **`main`**: Production-ready code only. Direct commits are forbidden.
-* **`dev`**: Main integration branch. All completed features are merged here.
-* **Feature Branches**:
+- **`dev`**: Main integration branch. All completed features are merged here.
+- **Feature Branches**:
   - Backend features: `be/feature-<feature-name>` (e.g., `be/feature-auth`, `be/feature-clubs`)
   - Frontend features: `fe/feature-<feature-name>` (e.g., `fe/feature-auth-ui`, `fe/feature-clubs-feed`)
   - Shared/Contract fixes: `fix/api-<contract-change>`
@@ -95,6 +98,7 @@ gitGraph
 ```
 
 ### 3.2 Golden Collaboration Rules
+
 1. **Never edit files in the other person's folder:**
    - Backend developer works inside `backend/` (and reviews `shared/types`).
    - Frontend developer works inside `frontend/` (and reviews `shared/types`).
@@ -109,22 +113,27 @@ gitGraph
 All endpoints must conform to these standard formatting rules.
 
 ### 4.1 Base URL & Versioning
+
 All backend APIs must be prefixed with:
+
 ```text
 https://<domain_or_localhost>/api/v1
 ```
 
 ### 4.2 Casing Standard
+
 * **URLs & Query Parameters:** `kebab-case` or lowercase with underscores (e.g., `/api/v1/class-groups?academic_year=2026`)
-* **JSON Request & Response Bodies:** `camelCase`  
+- **JSON Request & Response Bodies:** `camelCase`  
   *(Note: Even though PostgreSQL columns use `snake_case`, the backend serializer must convert keys to `camelCase` before sending to frontend, e.g., `user_id` $\rightarrow$ `userId`, `created_at` $\rightarrow$ `createdAt`)*.
-* **Database Columns (PostgreSQL):** `snake_case` (as defined in `schema.sql`).
-* **HTTP Headers:** `Kebab-Case` (e.g., `Authorization: Bearer <token>`).
+- **Database Columns (PostgreSQL):** `snake_case` (as defined in `schema.sql`).
+- **HTTP Headers:** `Kebab-Case` (e.g., `Authorization: Bearer <token>`).
 
 ### 4.3 Standard Success Response Envelope
+
 Every successful response returns `success: true`:
 
 #### Single Resource
+
 ```json
 {
   "success": true,
@@ -137,6 +146,7 @@ Every successful response returns `success: true`:
 ```
 
 #### Paginated List
+
 ```json
 {
   "success": true,
@@ -156,7 +166,9 @@ Every successful response returns `success: true`:
 ```
 
 ### 4.4 Standard Error Response Envelope
+
 Every error must return `success: false` and a consistent format:
+
 ```json
 {
   "success": false,
@@ -174,6 +186,7 @@ Every error must return `success: false` and a consistent format:
 ```
 
 ### 4.5 Standard HTTP Status Codes
+
 | Code | Meaning | When to Use |
 | :--- | :--- | :--- |
 | **200 OK** | Success | Standard GET, PUT, or PATCH completion. |
@@ -194,9 +207,11 @@ Every error must return `success: false` and a consistent format:
 ### 5.1 Authentication & Account Management
 
 #### `POST /api/v1/auth/register`
+
 * **Purpose:** Register new student account (Restricted to Almaarefa University domains).
-* **Auth:** None (Public).
-* **Request Body:**
+- **Auth:** None (Public).
+- **Request Body:**
+
 ```json
 {
   "universityEmail": "s123456@student.um.edu.sa",
@@ -206,7 +221,9 @@ Every error must return `success: false` and a consistent format:
   "departmentId": "4a7b53e8-5d22-4e08-9df5-bc65476d05ea"
 }
 ```
+
 * **Response `201 Created`:**
+
 ```json
 {
   "success": true,
@@ -226,15 +243,19 @@ Every error must return `success: false` and a consistent format:
 ```
 
 #### `POST /api/v1/auth/login`
+
 * **Purpose:** Log in using university credentials.
-* **Request Body:**
+- **Request Body:**
+
 ```json
 {
   "universityEmail": "s123456@student.um.edu.sa",
   "password": "StrongPassword123!"
 }
 ```
+
 * **Response `200 OK`:**
+
 ```json
 {
   "success": true,
@@ -259,14 +280,18 @@ Every error must return `success: false` and a consistent format:
 ```
 
 #### `POST /api/v1/auth/refresh-token`
+
 * **Purpose:** Refresh expired access token using refresh token.
-* **Request Body:**
+- **Request Body:**
+
 ```json
 {
   "refreshToken": "eyJhbGciOiJIUzI1Ni..."
 }
 ```
+
 * **Response `200 OK`:**
+
 ```json
 {
   "success": true,
@@ -278,18 +303,21 @@ Every error must return `success: false` and a consistent format:
 ```
 
 #### `GET /api/v1/auth/me`
+
 * **Purpose:** Retrieve currently authenticated user context.
-* **Auth:** Bearer Token.
-* **Response `200 OK`:** Full user + profile object.
+- **Auth:** Bearer Token.
+- **Response `200 OK`:** Full user + profile object.
 
 ---
 
 ### 5.2 Student Profile & Verification
 
 #### `GET /api/v1/profiles/:userId`
+
 * **Purpose:** Fetch public student profile.
-* **Auth:** Bearer Token.
-* **Response `200 OK`:**
+- **Auth:** Bearer Token.
+- **Response `200 OK`:**
+
 ```json
 {
   "success": true,
@@ -311,8 +339,10 @@ Every error must return `success: false` and a consistent format:
 ```
 
 #### `PATCH /api/v1/profiles/me`
+
 * **Purpose:** Update current student profile details.
-* **Request Body:**
+- **Request Body:**
+
 ```json
 {
   "fullName": "Turki K. Al-Harbi",
@@ -322,16 +352,20 @@ Every error must return `success: false` and a consistent format:
 ```
 
 #### `POST /api/v1/verification/submit`
+
 * **Purpose:** Student submits verification proof (ID card image/document).
-* **Auth:** Bearer Token.
-* **Request Body:**
+- **Auth:** Bearer Token.
+- **Request Body:**
+
 ```json
 {
   "submittedStudentId": "202110234",
   "proofDocumentUrl": "https://storage.almaarefa.edu/proofs/proof-uuid.jpg"
 }
 ```
+
 * **Response `201 Created`:**
+
 ```json
 {
   "success": true,
@@ -348,35 +382,42 @@ Every error must return `success: false` and a consistent format:
 ### 5.3 Academic Structure & Class Groups
 
 #### `GET /api/v1/departments`
+
 * **Purpose:** List all university academic departments.
-* **Auth:** Bearer Token.
-* **Response `200 OK`:** Array of departments (`departmentId`, `name`, `code`, `description`).
+- **Auth:** Bearer Token.
+- **Response `200 OK`:** Array of departments (`departmentId`, `name`, `code`, `description`).
 
 #### `GET /api/v1/courses?departmentId=<uuid>`
+
 * **Purpose:** List courses offered, optionally filtered by department.
-* **Auth:** Bearer Token.
+- **Auth:** Bearer Token.
 
 #### `GET /api/v1/class-groups`
+
 * **Query Parameters:** `courseId` (optional), `semester` (e.g. `Fall 2026`), `page`, `limit`.
-* **Response `200 OK`:** Paginated class groups with member counts.
+- **Response `200 OK`:** Paginated class groups with member counts.
 
 #### `POST /api/v1/class-groups/:groupId/join`
+
 * **Purpose:** Student joins a course discussion group.
-* **Auth:** Bearer Token.
-* **Response `200 OK`:** `{ "success": true, "message": "Successfully joined class group." }`
+- **Auth:** Bearer Token.
+- **Response `200 OK`:** `{ "success": true, "message": "Successfully joined class group." }`
 
 ---
 
 ### 5.4 Student Clubs & Campus Events
 
 #### `GET /api/v1/clubs`
+
 * **Query Parameters:** `category`, `search`, `page`, `limit`.
-* **Response `200 OK`:** List of active clubs (`clubId`, `name`, `category`, `description`, `logoUrl`, `membersCount`).
+- **Response `200 OK`:** List of active clubs (`clubId`, `name`, `category`, `description`, `logoUrl`, `membersCount`).
 
 #### `POST /api/v1/clubs/request`
+
 * **Purpose:** Submit proposal to form a new recognized student club.
-* **Auth:** Bearer Token.
-* **Request Body:**
+- **Auth:** Bearer Token.
+- **Request Body:**
+
 ```json
 {
   "proposedName": "Google Developer Student Club (GDSC)",
@@ -387,13 +428,16 @@ Every error must return `success: false` and a consistent format:
 ```
 
 #### `POST /api/v1/clubs/:clubId/join`
+
 * **Purpose:** Student requests to join a club.
-* **Response `201 Created`:** Join request queued with status `PENDING`.
+- **Response `201 Created`:** Join request queued with status `PENDING`.
 
 #### `GET /api/v1/events`
+
 * **Purpose:** Unified Campus Calendar feed.
-* **Query Parameters:** `from` (ISO date), `to` (ISO date), `clubId` (optional).
-* **Response `200 OK`:**
+- **Query Parameters:** `from` (ISO date), `to` (ISO date), `clubId` (optional).
+- **Response `200 OK`:**
+
 ```json
 {
   "success": true,
@@ -422,12 +466,14 @@ Every error must return `success: false` and a consistent format:
 ### 5.5 Posts, Academic Collaboration & Comments
 
 #### `GET /api/v1/posts`
+
 * **Query Parameters:**
   - `feedType`: `general` | `class_group` | `club`
   - `targetId`: Group UUID or Club UUID (required when `feedType` is not `general`)
   - `page`: default 1
   - `limit`: default 10
-* **Response `200 OK`:**
+- **Response `200 OK`:**
+
 ```json
 {
   "success": true,
@@ -471,8 +517,10 @@ Every error must return `success: false` and a consistent format:
 ```
 
 #### `POST /api/v1/posts`
+
 * **Purpose:** Create post in class group, club, or general feed.
-* **Request Body:**
+- **Request Body:**
+
 ```json
 {
   "postType": "GENERAL",
@@ -490,7 +538,9 @@ Every error must return `success: false` and a consistent format:
 ```
 
 #### `POST /api/v1/posts/:postId/comments`
+
 * **Request Body:**
+
 ```json
 {
   "content": "Thank you so much! Really helpful."
@@ -498,7 +548,9 @@ Every error must return `success: false` and a consistent format:
 ```
 
 #### `POST /api/v1/posts/:postId/reactions`
+
 * **Request Body:**
+
 ```json
 {
   "reactionType": "LIKE"
@@ -510,8 +562,10 @@ Every error must return `success: false` and a consistent format:
 ### 5.6 Content Moderation & Reporting
 
 #### `POST /api/v1/reports`
+
 * **Purpose:** One-click report by students flagging inappropriate content or spam.
-* **Request Body:**
+- **Request Body:**
+
 ```json
 {
   "postId": "d2a0d922-1264-42b7-a3cf-73fc34dcbeea",
@@ -521,10 +575,13 @@ Every error must return `success: false` and a consistent format:
 ```
 
 #### `GET /api/v1/admin/reports` *(Admin Role Only)*
+
 * **Query Parameters:** `status` (`PENDING`, `RESOLVED`, `DISMISSED`), `page`, `limit`.
 
 #### `POST /api/v1/admin/moderation/action` *(Admin Role Only)*
+
 * **Request Body:**
+
 ```json
 {
   "reportId": "8b5f3a1e-8422-4876-b333-e0283fc37a11",
@@ -708,7 +765,9 @@ sequenceDiagram
 ```
 
 ### Axios Client Interceptor Setup (Frontend)
+
 To implement automatic token refresh without code duplication:
+
 ```typescript
 // frontend/src/services/apiClient.ts
 import axios from 'axios';
@@ -757,7 +816,8 @@ apiClient.interceptors.response.use(
 
 Avoid streaming large binary files directly through the application server memory.
 
-### Presigned URL Flow:
+### Presigned URL Flow
+
 1. **Frontend asks for upload ticket:**
    `POST /api/v1/uploads/presigned-url` with `{ fileName: "student-id.jpg", fileType: "image/jpeg", category: "verification" }`
 2. **Backend validates file extension/size** and returns a presigned direct upload URL (Supabase Storage / AWS S3 / MinIO).
@@ -771,6 +831,7 @@ Avoid streaming large binary files directly through the application server memor
 While the backend developer builds database tables, routes, and controllers, the frontend developer must not wait.
 
 1. Create a mock handler layer using **Mock Service Worker (MSW)** or a typed local mock adapter:
+
    ```typescript
    // frontend/src/mocks/handlers.ts
    export const mockUser: User = {
@@ -783,11 +844,14 @@ While the backend developer builds database tables, routes, and controllers, the
      createdAt: new Date().toISOString()
    };
    ```
+
 2. Toggle between live and mock API via a single environment variable:
+
    ```env
    # .env.local
    NEXT_PUBLIC_USE_MOCK=true # Set to false once backend endpoint is ready
    ```
+
 3. Switching to production requires **zero changes to UI components**—only flipping the environment variable.
 
 ---
@@ -809,6 +873,7 @@ While the backend developer builds database tables, routes, and controllers, the
 ## 11. Pre-Merge Integration Checklist
 
 Before declaring any feature complete:
+
 - [ ] **Contract Verification:** Does the request body and response structure match the JSON examples in this guide?
 - [ ] **CORS Configured:** Backend allows requests from `http://localhost:3000` (frontend local port) with credentials enabled.
 - [ ] **Error Handling:** Backend returns standard `{ success: false, error: { ... } }` and frontend displays readable toast/alert.
@@ -816,4 +881,3 @@ Before declaring any feature complete:
 - [ ] **Status Codes:** Endpoints return semantic status codes (`201` for creation, `401` for auth failure, etc.).
 - [ ] **Empty States Handled:** Frontend UI displays a graceful message when lists (posts, clubs, events) are empty.
 - [ ] **Loading States:** Frontend buttons show spinner during asynchronous calls to prevent double submission.
-

@@ -3,8 +3,8 @@
 Production-ready RESTful Backend API for **Almaarefa Network**, the private, verified digital campus community platform for **Almaarefa University** (`@student.um.edu.sa`).
 
 Built strictly according to the specifications in:
-- [Project Graduation Documentation](../Project%20graduation.md)
-- [Base PostgreSQL Database Schema](../schema.sql)
+- [Project Graduation Documentation](../GRADUATION_PROJECT.md)
+- [Consolidated PostgreSQL Database Schema](./database/schema.sql)
 - [Frontend & Backend Integration Plan](../FRONTEND_BACKEND_INTEGRATION_PLAN.md)
 - [Shared TypeScript Interfaces](../shared/types/index.ts)
 

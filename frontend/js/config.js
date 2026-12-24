@@ -36,5 +36,7 @@
 
   window.AppConfig = {
     API_BASE_URL: resolveApiBaseUrl(),
+    SUPPORT_EMAIL: 'support@um.edu.sa',
+    SUPPORT_SUBJECT: 'Almaarefa Network — Posting Privileges Review',
   };
 })();

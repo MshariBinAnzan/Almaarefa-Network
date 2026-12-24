@@ -119,7 +119,7 @@ router.get(
                 p.moderation_status, p.created_at, p.updated_at,
                 b.created_at AS bookmarked_at,
                 (SELECT COUNT(*)::text FROM post_reactions r WHERE r.post_id = p.post_id) AS likes_count,
-                (SELECT COUNT(*)::text FROM post_comments c WHERE c.post_id = p.post_id AND c.is_deleted = FALSE) AS comments_count,
+                (SELECT COUNT(*)::text FROM post_comments c WHERE c.post_id = p.post_id AND c.is_deleted = FALSE AND c.is_quarantined = FALSE) AS comments_count,
                 EXISTS (
                   SELECT 1 FROM post_reactions r2
                   WHERE r2.post_id = p.post_id AND r2.user_id = $1

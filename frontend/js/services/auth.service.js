@@ -216,5 +216,46 @@
         window.location.href = '/login.html';
       }
     },
+
+    async changePassword({ currentPassword, newPassword }) {
+      const res = await window.ApiClient.post('/auth/change-password', {
+        currentPassword,
+        newPassword,
+      });
+      const data = res?.data || {};
+      if (data.accessToken) {
+        window.ApiClient.setTokens({
+          accessToken: data.accessToken,
+          refreshToken: data.refreshToken,
+        });
+      }
+      return data;
+    },
+
+    async logoutAll() {
+      try {
+        if (hasToken()) {
+          await window.ApiClient.post(
+            '/auth/logout-all',
+            {},
+            { noRedirectOnAuthFail: true }
+          );
+        }
+      } catch {
+        // Always clear client session even if server logout-all fails
+      } finally {
+        window.ApiClient.clearSession();
+        window.location.href = '/login.html';
+      }
+    },
+
+    async deactivateAccount({ password }) {
+      const res = await window.ApiClient.post('/auth/deactivate-account', {
+        password,
+      });
+      window.ApiClient.clearSession();
+      window.location.href = '/login.html?deactivated=1';
+      return res?.data || { deactivated: true };
+    },
   };
 })();

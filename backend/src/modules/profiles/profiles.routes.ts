@@ -14,6 +14,7 @@ import { parsePaginationParams, sendPaginated, sendSuccess } from '../../utils/r
 import { UserRole } from '../../../../shared/types/index.js';
 import { formatPostRow, RawPostRow } from '../posts/posts.routes.js';
 import { notificationsService } from '../notifications/notifications.service.js';
+import { safeHttpUrlSchema } from '../../utils/url.js';
 
 const router = Router();
 
@@ -60,10 +61,7 @@ const updateProfileSchema = z.object({
     .max(1000, 'Bio cannot exceed 1000 characters')
     .nullable()
     .optional(),
-  avatarUrl: z
-    .string()
-    .url('Avatar URL must be a valid URL')
-    .max(500)
+  avatarUrl: safeHttpUrlSchema('Avatar URL must be a valid HTTP or HTTPS URL', 500)
     .nullable()
     .optional(),
   departmentId: z
@@ -468,7 +466,7 @@ router.get(
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 (SELECT COUNT(*)::text FROM post_reactions r WHERE r.post_id = p.post_id) AS likes_count,
-                (SELECT COUNT(*)::text FROM post_comments c WHERE c.post_id = p.post_id AND c.is_deleted = FALSE) AS comments_count,
+                (SELECT COUNT(*)::text FROM post_comments c WHERE c.post_id = p.post_id AND c.is_deleted = FALSE AND c.is_quarantined = FALSE) AS comments_count,
                 EXISTS (
                   SELECT 1 FROM post_reactions r2
                   WHERE r2.post_id = p.post_id AND r2.user_id = $${viewerIdx}

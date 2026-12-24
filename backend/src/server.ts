@@ -3,6 +3,7 @@ import { db } from './config/db.js';
 import { env } from './config/env.js';
 import { isSupabaseAuthEnabled } from './config/supabase.js';
 import { seedDatabase } from './database/seed.js';
+import { supportCoordinator } from './modules/support/support-coordinator.service.js';
 
 async function bootstrap() {
   try {
@@ -41,6 +42,7 @@ async function bootstrap() {
 
       server.close(async () => {
         try {
+          supportCoordinator.shutdown();
           await db.close();
           clearTimeout(forceTimer);
           process.exit(0);

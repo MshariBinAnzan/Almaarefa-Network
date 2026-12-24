@@ -2,7 +2,7 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
-import { authenticate } from '../../middlewares/auth.js';
+import { authenticate, requireCanWrite } from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
 import {
   ConflictError,
@@ -21,6 +21,7 @@ import {
   isActiveClubMemberOrAdmin,
   serveStoredFile,
 } from '../uploads/uploads.routes.js';
+import { safeHttpUrlSchema } from '../../utils/url.js';
 
 const router = Router();
 
@@ -36,10 +37,10 @@ const clubCreationRequestSchema = z.object({
     .min(2)
     .max(100),
   description: z.string().trim().min(10).max(2000),
-  proposalFileUrl: z
-    .string()
-    .url('Proposal file URL must be a valid URL')
-    .max(500)
+  proposalFileUrl: safeHttpUrlSchema(
+    'Proposal file URL must be a valid HTTP or HTTPS URL',
+    500
+  )
     .optional()
     .nullable(),
 });
@@ -48,7 +49,9 @@ const updateClubSchema = z.object({
   name: z.string().trim().min(3).max(150).optional(),
   category: z.string().trim().min(2).max(100).optional(),
   description: z.string().trim().max(2000).optional().nullable(),
-  logoUrl: z.string().url().max(500).optional().nullable(),
+  logoUrl: safeHttpUrlSchema('Logo URL must be a valid HTTP or HTTPS URL', 500)
+    .optional()
+    .nullable(),
 });
 
 const reviewJoinRequestSchema = z.object({
@@ -143,9 +146,12 @@ router.get(
         members_count: string;
         files_count: string;
         pending_requests_count: string;
+        feedback_count: string;
+        average_rating: string | null;
         is_member: boolean;
         can_manage: boolean;
         has_pending_request: boolean;
+        has_submitted_feedback: boolean;
       }>(
         `SELECT c.club_id, c.created_by, c.name, c.category, c.description, c.logo_url,
                 c.status, c.created_at, c.updated_at,
@@ -158,7 +164,7 @@ router.get(
                    AND (
                      (f.source = 'POST' AND f.visibility = 'PUBLIC' AND p.post_id IS NOT NULL AND p.is_deleted = FALSE AND p.moderation_status = 'APPROVED')
                      OR (
-                       f.source = 'CHAT' AND cm.message_id IS NOT NULL AND (
+                       f.source = 'CHAT' AND cm.message_id IS NOT NULL AND cm.is_deleted = FALSE AND cm.is_quarantined = FALSE AND (
                          EXISTS (SELECT 1 FROM users ux WHERE ux.user_id = $${userIdParamIdx} AND ux.role = 'ADMIN')
                          OR EXISTS (SELECT 1 FROM club_members mx WHERE mx.club_id = c.club_id AND mx.user_id = $${userIdParamIdx} AND mx.status = 'ACTIVE')
                        )
@@ -167,6 +173,12 @@ router.get(
                 (SELECT COUNT(*)::text
                  FROM club_join_requests pjr
                  WHERE pjr.club_id = c.club_id AND pjr.status = 'PENDING') AS pending_requests_count,
+                (SELECT COUNT(*)::text
+                 FROM club_feedback cf
+                 WHERE cf.club_id = c.club_id) AS feedback_count,
+                (SELECT ROUND(AVG(cf.rating)::numeric, 1)::text
+                 FROM club_feedback cf
+                 WHERE cf.club_id = c.club_id) AS average_rating,
                 EXISTS (
                   SELECT 1 FROM club_members m2
                   WHERE m2.club_id = c.club_id AND m2.user_id = $${userIdParamIdx} AND m2.status = 'ACTIVE'
@@ -181,7 +193,11 @@ router.get(
                 EXISTS (
                   SELECT 1 FROM club_join_requests jr
                   WHERE jr.club_id = c.club_id AND jr.user_id = $${userIdParamIdx} AND jr.status = 'PENDING'
-                ) AS has_pending_request
+                ) AS has_pending_request,
+                EXISTS (
+                  SELECT 1 FROM club_feedback cf2
+                  WHERE cf2.club_id = c.club_id AND cf2.user_id = $${userIdParamIdx}
+                ) AS has_submitted_feedback
          FROM clubs c
          ${whereSql}
          ORDER BY c.name ASC
@@ -203,6 +219,12 @@ router.get(
           pendingRequestsCount: canManage
             ? Number(c.pending_requests_count ?? 0)
             : 0,
+          feedbackCount: Number(c.feedback_count ?? 0),
+          averageRating:
+            c.average_rating !== null && c.average_rating !== undefined
+              ? Number(c.average_rating)
+              : null,
+          hasSubmittedFeedback: Boolean(c.has_submitted_feedback),
           isMember: Boolean(c.is_member),
           canManage,
           membershipStatus: c.is_member
@@ -227,6 +249,7 @@ router.get(
 router.post(
   '/request',
   authenticate,
+  requireCanWrite,
   validate({ body: clubCreationRequestSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -360,9 +383,12 @@ router.get(
         members_count: string;
         files_count: string;
         pending_requests_count: string;
+        feedback_count: string;
+        average_rating: string | null;
         is_member: boolean;
         can_manage: boolean;
         has_pending_request: boolean;
+        has_submitted_feedback: boolean;
       }>(
         `SELECT c.club_id, c.created_by, c.name, c.category, c.description, c.logo_url,
                 c.status, c.created_at, c.updated_at,
@@ -375,7 +401,7 @@ router.get(
                    AND (
                      (f.source = 'POST' AND f.visibility = 'PUBLIC' AND p.post_id IS NOT NULL AND p.is_deleted = FALSE AND p.moderation_status = 'APPROVED')
                      OR (
-                       f.source = 'CHAT' AND cm.message_id IS NOT NULL AND (
+                       f.source = 'CHAT' AND cm.message_id IS NOT NULL AND cm.is_deleted = FALSE AND cm.is_quarantined = FALSE AND (
                          EXISTS (SELECT 1 FROM users ux WHERE ux.user_id = $2 AND ux.role = 'ADMIN')
                          OR EXISTS (SELECT 1 FROM club_members mx WHERE mx.club_id = c.club_id AND mx.user_id = $2 AND mx.status = 'ACTIVE')
                        )
@@ -384,6 +410,12 @@ router.get(
                 (SELECT COUNT(*)::text
                  FROM club_join_requests pjr
                  WHERE pjr.club_id = c.club_id AND pjr.status = 'PENDING') AS pending_requests_count,
+                (SELECT COUNT(*)::text
+                 FROM club_feedback cf
+                 WHERE cf.club_id = c.club_id) AS feedback_count,
+                (SELECT ROUND(AVG(cf.rating)::numeric, 1)::text
+                 FROM club_feedback cf
+                 WHERE cf.club_id = c.club_id) AS average_rating,
                 EXISTS (
                   SELECT 1 FROM club_members m2
                   WHERE m2.club_id = c.club_id AND m2.user_id = $2 AND m2.status = 'ACTIVE'
@@ -398,7 +430,11 @@ router.get(
                 EXISTS (
                   SELECT 1 FROM club_join_requests jr
                   WHERE jr.club_id = c.club_id AND jr.user_id = $2 AND jr.status = 'PENDING'
-                ) AS has_pending_request
+                ) AS has_pending_request,
+                EXISTS (
+                  SELECT 1 FROM club_feedback cf2
+                  WHERE cf2.club_id = c.club_id AND cf2.user_id = $2
+                ) AS has_submitted_feedback
          FROM clubs c
          WHERE c.club_id = $1`,
         [clubId, userId]
@@ -422,6 +458,12 @@ router.get(
         pendingRequestsCount: canManage
           ? Number(c.pending_requests_count ?? 0)
           : 0,
+        feedbackCount: Number(c.feedback_count ?? 0),
+        averageRating:
+          c.average_rating !== null && c.average_rating !== undefined
+            ? Number(c.average_rating)
+            : null,
+        hasSubmittedFeedback: Boolean(c.has_submitted_feedback),
         isMember: Boolean(c.is_member),
         canManage,
         membershipStatus: c.is_member
@@ -788,9 +830,13 @@ router.get(
         );
       }
 
+      const chatVisibilityClause =
+        req.user!.role === 'ADMIN'
+          ? 'cm.message_id IS NOT NULL AND cm.is_deleted = FALSE'
+          : 'cm.message_id IS NOT NULL AND cm.is_deleted = FALSE AND cm.is_quarantined = FALSE';
       const conditions: string[] = [
         'f.club_id = $1',
-        `((f.source = 'POST' AND p.post_id IS NOT NULL AND p.is_deleted = FALSE AND p.moderation_status = 'APPROVED') OR (f.source = 'CHAT' AND cm.message_id IS NOT NULL))`,
+        `((f.source = 'POST' AND p.post_id IS NOT NULL AND p.is_deleted = FALSE AND p.moderation_status = 'APPROVED') OR (f.source = 'CHAT' AND ${chatVisibilityClause}))`,
       ];
       const params: unknown[] = [clubId];
 
@@ -941,6 +987,8 @@ router.get(
           mime_type: string;
           post_is_deleted: boolean | null;
           post_moderation_status: string | null;
+          chat_is_deleted: boolean | null;
+          chat_is_quarantined: boolean | null;
           stored_name: string | null;
           category: string | null;
           storage_path: string | null;
@@ -949,11 +997,14 @@ router.get(
                   f.source, f.visibility, f.file_name, f.file_url, f.mime_type,
                   p.is_deleted AS post_is_deleted,
                   p.moderation_status AS post_moderation_status,
+                  cm.is_deleted AS chat_is_deleted,
+                  cm.is_quarantined AS chat_is_quarantined,
                   ut.stored_name,
                   ut.category,
                   ut.storage_path
            FROM club_files f
            LEFT JOIN posts p ON p.post_id = f.post_id
+           LEFT JOIN chat_messages cm ON cm.message_id = f.chat_message_id
            LEFT JOIN upload_tickets ut ON ut.upload_id = f.upload_id
            WHERE f.file_id = $1 AND f.club_id = $2`,
           [fileId, clubId]
@@ -979,6 +1030,14 @@ router.get(
             'Only active club members and administrators can download private club chat files.',
             'CLUB_FILE_FORBIDDEN'
           );
+        }
+        if (
+          row.source === 'CHAT' &&
+          (!row.chat_message_id ||
+            row.chat_is_deleted ||
+            (row.chat_is_quarantined && req.user!.role !== 'ADMIN'))
+        ) {
+          throw new NotFoundError('Club file not found.');
         }
       } else if (
         !row.post_id ||
@@ -1233,20 +1292,57 @@ router.post(
         throw new NotFoundError('Club not found.');
       }
 
-      const inserted = await db.query<{
-        feedback_id: string;
-        club_id: string;
-        user_id: string;
-        rating: number;
-        comment: string | null;
-        is_anonymous: boolean;
-        created_at: Date | string;
-      }>(
-        `INSERT INTO club_feedback (club_id, user_id, rating, comment, is_anonymous)
-         VALUES ($1, $2, $3, $4, $5)
-         RETURNING feedback_id, club_id, user_id, rating, comment, is_anonymous, created_at`,
-        [clubId, req.user!.userId, rating, comment ?? null, isAnonymous]
+      const memberCheck = await db.query<{ status: string }>(
+        `SELECT status FROM club_members
+         WHERE club_id = $1 AND user_id = $2 AND status = 'ACTIVE'`,
+        [clubId, req.user!.userId]
       );
+      if (memberCheck.rowCount === 0) {
+        throw new ForbiddenError(
+          'Only active club members can rate this club.',
+          'CLUB_MEMBERSHIP_REQUIRED'
+        );
+      }
+
+      const existingFeedback = await db.query<{ feedback_id: string }>(
+        `SELECT feedback_id FROM club_feedback
+         WHERE club_id = $1 AND user_id = $2`,
+        [clubId, req.user!.userId]
+      );
+      if (existingFeedback.rowCount > 0) {
+        throw new ConflictError(
+          'You have already rated this club.',
+          undefined,
+          'FEEDBACK_ALREADY_SUBMITTED'
+        );
+      }
+
+      let inserted;
+      try {
+        inserted = await db.query<{
+          feedback_id: string;
+          club_id: string;
+          user_id: string;
+          rating: number;
+          comment: string | null;
+          is_anonymous: boolean;
+          created_at: Date | string;
+        }>(
+          `INSERT INTO club_feedback (club_id, user_id, rating, comment, is_anonymous)
+           VALUES ($1, $2, $3, $4, $5)
+           RETURNING feedback_id, club_id, user_id, rating, comment, is_anonymous, created_at`,
+          [clubId, req.user!.userId, rating, comment ?? null, isAnonymous]
+        );
+      } catch (insertErr: unknown) {
+        if ((insertErr as { code?: string })?.code === '23505') {
+          throw new ConflictError(
+            'You have already rated this club.',
+            undefined,
+            'FEEDBACK_ALREADY_SUBMITTED'
+          );
+        }
+        throw insertErr;
+      }
 
       const f = inserted.rows[0];
       return sendCreated(res, {
@@ -1255,6 +1351,7 @@ router.post(
         rating: f.rating,
         comment: f.comment,
         isAnonymous: f.is_anonymous,
+        isMine: true,
         createdAt: new Date(f.created_at).toISOString(),
       });
     } catch (err) {
@@ -1276,17 +1373,6 @@ router.get(
       );
       if (clubCheck.rowCount === 0) {
         throw new NotFoundError('Club not found.');
-      }
-
-      const allowed = await canManageClub(
-        clubId,
-        req.user!.userId,
-        req.user!.role
-      );
-      if (!allowed) {
-        throw new ForbiddenError(
-          'Only club leaders or administrators can view club feedback.'
-        );
       }
 
       const listRes = await db.query<{
@@ -1316,6 +1402,7 @@ router.get(
         rating: f.rating,
         comment: f.comment,
         isAnonymous: f.is_anonymous,
+        isMine: f.user_id === req.user!.userId,
         author: f.is_anonymous
           ? null
           : {

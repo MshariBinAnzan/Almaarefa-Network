@@ -27,6 +27,15 @@ async function run() {
       await db.init();
       await db.exec(`
         DROP TABLE IF EXISTS
+          support_kb_chunks,
+          support_kb_documents,
+          support_messages,
+          support_sessions,
+          moderation_watchlist,
+          system_event_logs,
+          support_appeals,
+          user_sanctions,
+          chat_reports,
           auth_otps,
           club_files,
           course_group_files,

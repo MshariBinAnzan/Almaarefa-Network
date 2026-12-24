@@ -208,6 +208,43 @@ const EXTENSION_TO_MIME: Record<string, string> = {
 const normalizeMime = (mime: string): string =>
   mime === 'image/jpg' ? 'image/jpeg' : mime;
 
+function verifyMagicBytes(mime: string, buf: Buffer): boolean {
+  if (buf.length < 4) return true;
+  const normalized = normalizeMime(mime.toLowerCase());
+
+  if (normalized === 'application/pdf') {
+    return buf.subarray(0, 5).toString('ascii') === '%PDF-';
+  }
+  if (normalized === 'image/png') {
+    return buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47;
+  }
+  if (normalized === 'image/jpeg') {
+    return buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
+  }
+  if (normalized === 'image/gif') {
+    return buf.subarray(0, 4).toString('ascii') === 'GIF8';
+  }
+  if (normalized === 'image/webp') {
+    return (
+      buf.length >= 12 &&
+      buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buf.subarray(8, 12).toString('ascii') === 'WEBP'
+    );
+  }
+  if (
+    normalized === 'application/zip' ||
+    normalized ===
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document' ||
+    normalized ===
+      'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
+    normalized ===
+      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  ) {
+    return buf[0] === 0x50 && buf[1] === 0x4b && buf[2] === 0x03 && buf[3] === 0x04;
+  }
+  return true;
+}
+
 function signUploadTicket(
   uploadId: string,
   userId: string,
@@ -328,6 +365,23 @@ router.post(
       }
 
       const inferredMime = EXTENSION_TO_MIME[ext];
+      if (
+        rawFileType &&
+        rawFileType !== 'application/octet-stream' &&
+        inferredMime &&
+        normalizeMime(rawFileType) !== inferredMime
+      ) {
+        throw new ValidationError(
+          `MIME type "${rawFileType}" does not match file extension "${ext}".`,
+          [
+            {
+              field: 'fileType',
+              issue: `Expected ${inferredMime} for ${ext} files`,
+            },
+          ]
+        );
+      }
+
       const fileType =
         !rawFileType || rawFileType === 'application/octet-stream'
           ? inferredMime || rawFileType
@@ -530,6 +584,18 @@ router.put(
             {
               field: 'sizeBytes',
               issue: `Maximum declared size is ${ticket.size_bytes} bytes`,
+            },
+          ]
+        );
+      }
+
+      if (!verifyMagicBytes(ticket.file_type, bodyBuffer)) {
+        throw new ValidationError(
+          'File content does not match the declared file type signature.',
+          [
+            {
+              field: 'file',
+              issue: `Uploaded bytes do not match ${ticket.file_type}`,
             },
           ]
         );

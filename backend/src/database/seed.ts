@@ -7,6 +7,8 @@ import {
   isSupabaseAuthEnabled,
 } from '../config/supabase.js';
 import { notificationsService } from '../modules/notifications/notifications.service.js';
+import { supportDb } from '../modules/support/support-db.service.js';
+import { chunkText } from '../modules/support/rag-engine.service.js';
 import { UserRole } from '../../../shared/types/index.js';
 
 export const SEED_IDS = {
@@ -50,7 +52,7 @@ const DEMO_USERS: DemoUserSeed[] = [
     password: 'AdminPassword123!',
     role: 'ADMIN',
     fullName: 'Campus System Administrator',
-    username: 'admin_mcst',
+    username: 'admin_um',
     studentId: 'ADMIN-001',
   },
   {
@@ -141,28 +143,77 @@ async function resolveSupabaseSeedUserIds(): Promise<Record<DemoUserSeed['key'],
   return resolved as Record<DemoUserSeed['key'], string>;
 }
 
+const DEFAULT_CAMPUS_SUPPORT_FAQ = `# Almaarefa Network — Official Campus Technical Support & Student Guide
+
+## 1. University Email Registration & OTP Verification
+- Almaarefa Network is restricted exclusively to verified Almaarefa University members with an official **@student.um.edu.sa** email address.
+- During registration, select your Student ID and one of the 14 supported Academic Majors, then verify your email using the **6-digit OTP verification code** sent to your university inbox.
+- If your verification code expires or does not arrive, click **Resend OTP code** on the verification screen.
+
+## 2. Password Reset & Account Recovery
+- Click **Forgot password?** on the Sign In page and enter your **@student.um.edu.sa** email to receive a password recovery link.
+- New passwords must be at least **8 characters long** and include both letters and numbers.
+
+## 3. Official Course Groups & Shared Study Libraries
+- Open **Course Groups** from the main navigation to browse official semester course communities and click **Join Course** to participate in academic discussions and live course chat.
+- Inside a joined course group, students can upload study files, lecture slides, and PDFs (up to **25 MB** per file) under the **Course Files** library.
+
+## 4. Student Clubs, Private Club Files & Club Proposals
+- Visit **Student Clubs** to follow official campus clubs or submit a membership request.
+- Active club members can collaborate in private **Club Chat** rooms and download protected club resources.
+- Students who wish to establish a new official club can submit a **Club Creation Proposal** for review by the Campus Administration.
+
+## 5. Campus Events Calendar & RSVPs
+- Open **Events Calendar** to view all upcoming university and club events, locations, and times, and click **Going** to RSVP.
+
+## 6. Community Guidelines, Restrictions & Reinstatement Appeals
+- Students can report inappropriate posts, comments, or chat messages using the **Report** action.
+- Accounts with temporary **Timeouts (Mutes)** or **Read-Only Posting Restrictions** can still view enrolled courses, clubs, and announcements, and can submit an appeal via **Contact Support** or speak with an Administrator here.
+
+## 7. Academic Major Changes & Live Technical Support
+- Students can update their Academic Major from **My Profile** subject to the semester cooldown rule.
+- For account-specific technical issues, suspended accounts, or moderation inquiries, click **Talk to a human** to connect directly with a Campus Technical Support Administrator.`;
+
+async function ensureDefaultSupportKnowledgeBase(): Promise<void> {
+  supportDb.invalidateCache();
+  const existingKb = await db.runAsSystem(() =>
+    db.query<{ count: string }>(
+      `SELECT COUNT(*)::text AS count FROM support_kb_documents`
+    )
+  );
+  if (Number(existingKb.rows[0]?.count ?? 0) > 0) {
+    return;
+  }
+
+  const chunks = chunkText(DEFAULT_CAMPUS_SUPPORT_FAQ, 500, 100);
+  if (chunks.length > 0) {
+    await supportDb.createDocumentWithChunks({
+      title: 'Almaarefa Network — Campus Support FAQ',
+      sourceType: 'markdown',
+      rawContent: DEFAULT_CAMPUS_SUPPORT_FAQ,
+      chunkTexts: chunks,
+      embeddings: null,
+      embeddingModel: 'lexical-bm25',
+      createdBy: null,
+    });
+  }
+}
+
 export async function seedDatabase(): Promise<void> {
   await db.init();
   await db.runMigrations();
+  supportDb.invalidateCache();
 
   const useSupabaseAuth = isSupabaseAuthEnabled();
 
-  if (useSupabaseAuth) {
-    const existingSeeded = await db.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count
-       FROM users
-       WHERE LOWER(university_email) = 'admin@student.um.edu.sa'`
-    );
-    if (Number(existingSeeded.rows[0]?.count ?? 0) > 0) {
-      return;
-    }
-  } else {
-    const existingDepts = await db.query<{ count: string }>(
-      'SELECT COUNT(*)::text AS count FROM departments'
-    );
-    if (Number(existingDepts.rows[0]?.count ?? 0) > 0) {
-      return;
-    }
+  const existingSeeded = await db.query<{ count: string }>(
+    `SELECT COUNT(*)::text AS count
+     FROM users
+     WHERE LOWER(university_email) = 'admin@student.um.edu.sa'`
+  );
+  if (Number(existingSeeded.rows[0]?.count ?? 0) > 0) {
+    await ensureDefaultSupportKnowledgeBase();
+    return;
   }
 
   const userIds = useSupabaseAuth
@@ -185,15 +236,17 @@ export async function seedDatabase(): Promise<void> {
     : await bcrypt.hash('StrongPassword123!', 10);
 
   await db.withTransaction(async (tx) => {
-    // 1. Academic Departments
+    // 1. Academic Departments (ensure seeded UUIDs & exact major names)
     await tx.query(
       `INSERT INTO departments (department_id, name, code, description)
        VALUES
          ($1, 'Computer Science', 'CS', 'Department of Computer Science and Artificial Intelligence at Almaarefa University'),
-         ($2, 'Information Systems', 'IS', 'Department of Information Systems and Data Analytics'),
-         ($3, 'Medicine & Surgery', 'MED', 'College of Medicine at Almaarefa University'),
-         ($4, 'Doctor of Pharmacy', 'PHARM', 'College of Pharmacy at Almaarefa University')
-       ON CONFLICT (code) DO NOTHING`,
+         ($2, 'Information Systems', 'IS', 'Department of Information Systems and Data Analytics at Almaarefa University'),
+         ($3, 'Medicine & Surgery (MBBS)', 'MED', 'College of Medicine at Almaarefa University'),
+         ($4, 'Doctor of Pharmacy (Pharm.D)', 'PHARM', 'College of Pharmacy at Almaarefa University')
+       ON CONFLICT (code) DO UPDATE
+         SET name = EXCLUDED.name,
+             description = EXCLUDED.description`,
       [
         SEED_IDS.deptCs,
         SEED_IDS.deptIs,
@@ -242,7 +295,7 @@ export async function seedDatabase(): Promise<void> {
     await tx.query(
       `INSERT INTO profiles (user_id, department_id, student_id, full_name, username, avatar_url, bio, academic_year)
        VALUES
-         ($1, $5, 'ADMIN-001', 'Campus System Administrator', 'admin_mcst', NULL, 'Almaarefa Network Platform Governance & Support', 4),
+         ($1, $5, 'ADMIN-001', 'Campus System Administrator', 'admin_um', NULL, 'Almaarefa Network Platform Governance & Support', 4),
          ($2, $5, '202010111', 'Faisal Al-Otaibi', 'faisal_ai', NULL, 'President of AI & Robotics Club at Almaarefa University.', 4),
          ($3, $5, '202110555', 'Sarah Al-Ghamdi', 'sarah_g', NULL, 'Senior Computer Science student passionate about databases and backend systems.', 4),
          ($4, $5, '202210888', 'Mohammed Al-Qahtani', 'mohammed_cs', NULL, 'Computer Science student at Almaarefa University.', 3)
@@ -397,6 +450,8 @@ export async function seedDatabase(): Promise<void> {
       [userIds.student, userIds.sarah, userIds.leader]
     );
   });
+
+  await ensureDefaultSupportKnowledgeBase();
 }
 
 // Allow direct CLI execution (`npm run db:seed`)

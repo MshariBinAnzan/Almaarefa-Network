@@ -1,110 +1,292 @@
 /* ========================================================================== */
-/*  Almaarefa Network — Design Tokens                                         */
+/*  Almaarefa Network — Dual-Theme Design System                              */
 /*                                                                            */
 /*  Themes                                                                    */
-/*    light (default) : Warm Study Paper (low-glare sand + Almaarefa teal)    */
-/*    dark            : Obsidian Dark (carbon surfaces + luminous cyan)       */
+/*    light (default) : Premium Ivory (#FAF8F4 + crisp white cards + teal)    */
+/*    dark            : Obsidian & Luminous Teal (#0A0C0F + matte slate)      */
 /*                                                                            */
 /*  Colour model                                                              */
 /*    Every palette token is an OKLCH channel triplet "L C H" consumed by     */
-/*    tailwind-config.js as `oklch(var(--token) / <alpha-value>)`. OKLCH is   */
-/*    perceptually uniform: two tokens with the same L read as equally light  */
-/*    regardless of hue. Each scale keeps one hue so tints stay consistent.   */
+/*    tailwind-config.js as `oklch(var(--token) / <alpha-value>)`.            */
 /* ========================================================================== */
+
+html[lang='ar'],
+html[lang='ar'] body {
+  font-family: "IBM Plex Sans Arabic", "Plus Jakarta Sans", system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+html[dir='rtl'] .rtl-flip {
+  transform: scaleX(-1);
+}
 
 :root,
 html[data-theme='light'] {
   color-scheme: light;
 
-  /* Neutrals — warm sand, hue 80 */
-  --c-white: 99.4% 0.007 80;     /* card surface (ivory)            */
-  --c-slate-50: 95.9% 0.014 80;  /* page canvas (parchment)         */
-  --c-slate-100: 92.7% 0.022 80; /* inputs, chips, hover            */
-  --c-slate-200: 87% 0.03 80;
-  --c-slate-300: 79.1% 0.037 80;
-  --c-slate-400: 62% 0.036 80;   /* muted icons                     */
-  --c-slate-500: 49.6% 0.033 80; /* metadata                        */
-  --c-slate-600: 40.4% 0.03 80;  /* body copy                       */
-  --c-slate-700: 33.1% 0.025 80;
-  --c-slate-800: 26% 0.018 80;
-  --c-slate-900: 20.3% 0.013 80; /* headings (espresso ink)         */
+  /* Neutrals — warm ivory canvas & deep charcoal ink */
+  --c-white: 100% 0 0;              /* crisp #FFFFFF elevated card surface */
+  --c-slate-50: 98.1% 0.008 85;     /* #FAF8F4 warm soft ivory canvas      */
+  --c-slate-100: 95.3% 0.011 85;    /* subtle sand input/chip well         */
+  --c-slate-200: 90.2% 0.015 82;
+  --c-slate-300: 82.4% 0.019 80;
+  --c-slate-400: 61.5% 0.016 245;   /* muted icons                         */
+  --c-slate-500: 50.8% 0.017 245;   /* metadata                            */
+  --c-slate-600: 41.2% 0.018 245;   /* secondary body copy                 */
+  --c-slate-700: 33.4% 0.018 245;
+  --c-slate-800: 25.1% 0.016 245;
+  --c-slate-900: 19.2% 0.015 245;   /* #181D23 deep charcoal headings      */
 
-  /* Brand — Almaarefa logo teal, hue 220 */
-  --c-brand-50: 97.6% 0.015 220;
-  --c-brand-100: 93.8% 0.038 220;
-  --c-brand-200: 88.2% 0.068 220;
-  --c-brand-300: 80.9% 0.103 220;
-  --c-brand-400: 72.3% 0.122 220;
-  --c-brand-500: 63.2% 0.113 220;
-  --c-brand-600: 55.3% 0.1 220;
-  --c-brand-700: 48.4% 0.087 220; /* primary CTA fill                */
-  --c-brand-800: 39.9% 0.069 220;
-  --c-brand-900: 32.2% 0.054 220;
+  /* Brand — Deep University Teal (hue 205) */
+  --c-brand-50: 96.6% 0.018 205;
+  --c-brand-100: 92.2% 0.038 205;
+  --c-brand-200: 85.4% 0.062 205;
+  --c-brand-300: 76.2% 0.086 205;
+  --c-brand-400: 65.4% 0.098 205;
+  --c-brand-500: 56.2% 0.096 205;
+  --c-brand-600: 51.8% 0.092 205;
+  --c-brand-700: 46.8% 0.088 205;   /* ~#0B6E7C primary CTA & links        */
+  --c-brand-800: 38.6% 0.075 205;
+  --c-brand-900: 30.8% 0.06 205;
 
-  /* Elevation — light mode separates layers with hairlines + soft shadow */
-  --surface-0: 95.9% 0.014 80;   /* page base                       */
-  --surface-1: 99.4% 0.007 80;   /* cards, panels                   */
-  --surface-2: 96.4% 0.013 80;   /* nested sub-cards, inset wells   */
-  --surface-3: 100% 0 0;         /* popovers, active segmented pill */
+  /* Gold — Warm Academic Gold (verified badges, achievements, priority) */
+  --c-gold-50: 97.2% 0.026 85;
+  --c-gold-100: 93.4% 0.056 84;
+  --c-gold-200: 87.2% 0.092 82;
+  --c-gold-300: 81.4% 0.125 80;
+  --c-gold-400: 76.2% 0.142 78;
+  --c-gold-500: 71.5% 0.146 77;
+  --c-gold-600: 63.2% 0.136 75;
+  --c-gold-700: 54.4% 0.12 73;
+  --c-gold-800: 44.2% 0.096 72;
+  --c-gold-900: 34.8% 0.072 70;
 
-  /* Alpha borders — translucent so they blend into any surface */
-  --line: rgb(0 0 0 / 0.12);
+  /* Elevation */
+  --surface-0: 98.1% 0.008 85;      /* #FAF8F4 warm ivory page canvas      */
+  --surface-1: 100% 0 0;            /* #FFFFFF pure crisp card surface     */
+  --surface-2: 96.8% 0.009 85;      /* nested sub-cards, inset wells       */
+  --surface-3: 100% 0 0;            /* popovers, active segmented pill     */
 
-  /* Toast — inverse (dark) chip on the light canvas */
-  --toast-bg: 20.8% 0.04 262;
-  --toast-fg: 98.4% 0.003 262;
-  --toast-muted: 86.9% 0.02 262;
-  --toast-hover: 27.9% 0.037 262;
+  /* Warm sand hairline borders */
+  --line: rgb(115 102 84 / 0.16);
+
+  /* Glassmorphism & Ambient Glow */
+  --glass-bg: rgb(255 255 255 / 0.8);
+  --ambient-glow: radial-gradient(
+    ellipse 78% 100% at 50% -25%,
+    rgb(11 110 124 / 0.085),
+    transparent 72%
+  );
+  --card-inner-highlight: none;
+  --card-hover-border: rgb(11 110 124 / 0.36);
+  --card-hover-shadow: 0 10px 26px -10px rgb(11 110 124 / 0.16),
+    0 2px 6px -2px rgb(24 29 35 / 0.05);
+
+  /* Toast */
+  --toast-bg: 20.8% 0.02 245;
+  --toast-fg: 98.4% 0.003 245;
+  --toast-muted: 85% 0.015 245;
+  --toast-hover: 28% 0.022 245;
 }
 
 html[data-theme='dark'] {
   color-scheme: dark;
 
-  /* Neutrals — cool carbon, hue 262 */
-  --c-white: 20.7% 0.031 262;    /* card surface                    */
-  --c-slate-50: 16% 0.02 262;    /* page canvas                     */
-  --c-slate-100: 25.7% 0.038 262;
-  --c-slate-200: 31.8% 0.046 262;
-  --c-slate-300: 39.9% 0.056 262;
-  --c-slate-400: 55.7% 0.049 262;
-  --c-slate-500: 71.1% 0.035 262;
-  --c-slate-600: 81.1% 0.031 262;
-  --c-slate-700: 88.6% 0.022 262;
-  --c-slate-800: 93.8% 0.015 262;
-  --c-slate-900: 98.4% 0.003 262;
+  /* Neutrals — deep carbon obsidian (#0A0C0F) & matte dark slate (#12151A) */
+  --c-white: 19.2% 0.013 255;       /* #12151A matte dark slate cards      */
+  --c-slate-50: 14.4% 0.01 255;     /* #0A0C0F deep carbon obsidian canvas */
+  --c-slate-100: 23.2% 0.016 255;   /* elevated inputs, chips, hover       */
+  --c-slate-200: 28.8% 0.02 255;
+  --c-slate-300: 36.5% 0.024 255;
+  --c-slate-400: 57.5% 0.022 250;
+  --c-slate-500: 69.8% 0.019 250;
+  --c-slate-600: 79.4% 0.016 250;
+  --c-slate-700: 87.2% 0.013 250;
+  --c-slate-800: 93.2% 0.009 250;
+  --c-slate-900: 97.6% 0.004 250;   /* crisp cool-white headings           */
 
-  /* Brand — deep fills at hue 256, luminous accents at hue 234 */
-  --c-brand-50: 26.6% 0.056 256;  /* active nav / badge fill         */
-  --c-brand-100: 33.1% 0.077 256;
-  --c-brand-200: 43.7% 0.105 256;
-  --c-brand-300: 82.8% 0.101 234;
-  --c-brand-400: 75.4% 0.139 234;
-  --c-brand-500: 68.5% 0.148 234; /* focus ring                      */
-  --c-brand-600: 75.4% 0.139 234; /* inline icons / links            */
-  --c-brand-700: 58.8% 0.139 234; /* primary CTA fill                */
-  --c-brand-800: 25.8% 0.064 256;
-  --c-brand-900: 19.3% 0.044 256;
+  /* Brand — Luminous Teal (#0E8A9C) + Light Cyan-Teal links */
+  --c-brand-50: 24.4% 0.038 210;    /* subtle active nav / badge fill      */
+  --c-brand-100: 29.8% 0.054 208;
+  --c-brand-200: 38.6% 0.072 206;
+  --c-brand-300: 82.4% 0.095 202;
+  --c-brand-400: 76.2% 0.112 202;
+  --c-brand-500: 66.8% 0.116 204;   /* focus ring                          */
+  --c-brand-600: 76.5% 0.106 202;   /* light cyan-teal inline icons/links  */
+  --c-brand-700: 56.2% 0.098 205;   /* ~#0E8A9C primary CTA fill           */
+  --c-brand-800: 49.4% 0.088 205;
+  --c-brand-900: 21.8% 0.04 210;
 
-  /* Elevation — depth comes from lighter surface steps, not shadows:
-     base 16% → card 20.7% → sub-card 25.2% → popover 30.5% */
-  --surface-0: 16% 0.02 262;
-  --surface-1: 20.7% 0.031 262;
-  --surface-2: 25.2% 0.037 262;
-  --surface-3: 30.5% 0.043 262;
+  /* Gold — Champagne Gold (#F2CC6D) */
+  --c-gold-50: 25.5% 0.038 82;
+  --c-gold-100: 31.8% 0.052 82;
+  --c-gold-200: 44.5% 0.078 82;
+  --c-gold-300: 88.2% 0.104 88;
+  --c-gold-400: 85.4% 0.116 88;
+  --c-gold-500: 85.4% 0.116 88;     /* ~#F2CC6D champagne gold             */
+  --c-gold-600: 85.4% 0.116 88;
+  --c-gold-700: 88.8% 0.102 88;
+  --c-gold-800: 91.5% 0.082 88;
+  --c-gold-900: 94.5% 0.055 88;
 
-  --line: rgb(255 255 255 / 0.12);
+  /* Elevation */
+  --surface-0: 14.4% 0.01 255;      /* #0A0C0F obsidian canvas             */
+  --surface-1: 19.2% 0.013 255;     /* #12151A matte dark slate            */
+  --surface-2: 22.8% 0.016 255;     /* inset wells & nested sub-cards      */
+  --surface-3: 27.4% 0.019 255;     /* popovers & active pill              */
 
-  /* Toast — the highest surface step instead of a dark drop shadow */
-  --toast-bg: 30.5% 0.043 262;
-  --toast-fg: 98.4% 0.003 262;
-  --toast-muted: 81.1% 0.031 262;
-  --toast-hover: 36% 0.048 262;
+  /* Ultra-thin border */
+  --line: rgb(255 255 255 / 0.095);
+
+  /* Glassmorphism & Ambient Glow */
+  --glass-bg: rgb(18 21 26 / 0.78);
+  --ambient-glow: radial-gradient(
+    ellipse 76% 100% at 50% -25%,
+    rgb(14 138 156 / 0.165),
+    transparent 72%
+  );
+  --card-inner-highlight: inset 0 1px 0 rgb(255 255 255 / 0.065);
+  --card-hover-border: rgb(76 201 218 / 0.42);
+  --card-hover-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08),
+    0 12px 28px -12px rgb(14 138 156 / 0.28);
+
+  /* Toast */
+  --toast-bg: 27.4% 0.019 255;
+  --toast-fg: 97.6% 0.004 250;
+  --toast-muted: 79.4% 0.016 250;
+  --toast-hover: 33% 0.022 255;
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Dark-mode elevation: drop shadows are invisible on carbon and only muddy  */
-/*  the edges, so neutralise them. Only --tw-shadow is reset, which keeps     */
-/*  Tailwind ring utilities (focus rings) intact.                             */
+/*  Ambient Radial Teal Glow & Base Typography                                */
+/* -------------------------------------------------------------------------- */
+body {
+  background-color: oklch(var(--surface-0));
+  color: oklch(var(--c-slate-900));
+  font-family: 'Plus Jakarta Sans', 'IBM Plex Sans Arabic', system-ui, -apple-system, sans-serif;
+  transition: background-color 0.22s ease, color 0.22s ease;
+}
+
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 440px;
+  background: var(--ambient-glow);
+  pointer-events: none;
+  z-index: 0;
+}
+
+body > header,
+body > div:not(#almaarefa-support-widget-root):not(#toast-container):not(#modal-container),
+body > main,
+body > nav {
+  position: relative;
+  z-index: 1;
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Glassmorphism Bars, Cards, Micro-Interactions & Active Sidebar Rail       */
+/* -------------------------------------------------------------------------- */
+.glass-bar {
+  background-color: var(--glass-bg) !important;
+  backdrop-filter: blur(16px) saturate(160%);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+}
+
+.campus-card {
+  box-shadow: var(--card-inner-highlight);
+}
+
+html[data-theme='dark'] .bg-surface-1.border {
+  box-shadow: var(--card-inner-highlight);
+}
+
+.card-interactive {
+  transition:
+    transform 0.22s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.22s ease,
+    box-shadow 0.22s ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .card-interactive:hover {
+    transform: translateY(-2px);
+    border-color: var(--card-hover-border);
+    box-shadow: var(--card-hover-shadow);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card-interactive:hover {
+    border-color: var(--card-hover-border);
+    box-shadow: var(--card-hover-shadow);
+  }
+}
+
+.nav-active-rail {
+  position: relative;
+}
+
+.nav-active-rail::before {
+  content: '';
+  position: absolute;
+  inset-inline-start: 0;
+  top: 20%;
+  bottom: 20%;
+  width: 3.5px;
+  border-radius: 9999px;
+  background-color: oklch(var(--c-brand-700));
+}
+
+html[data-theme='dark'] .nav-active-rail::before {
+  background-color: oklch(var(--c-brand-600));
+  box-shadow: 0 0 10px oklch(var(--c-brand-600) / 0.55);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Logo Pill — Clear White Capsule in Dark Mode                              */
+/* -------------------------------------------------------------------------- */
+.logo-pill {
+  border-radius: 9999px;
+  background-color: rgb(255 255 255 / 0.92);
+  border: 1px solid var(--line);
+  transition: background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+html[data-theme='dark'] .logo-pill {
+  background-color: rgb(255 255 255 / 0.96);
+  border-color: rgb(255 255 255 / 0.28);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.32);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Auth Split-Screen University Teal Panel & Geometric Pattern               */
+/* -------------------------------------------------------------------------- */
+.auth-teal-panel {
+  position: relative;
+  overflow: hidden;
+  background: linear-gradient(145deg, #063d46 0%, #0b6e7c 52%, #074752 100%);
+}
+
+.auth-pattern-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.14;
+  background-image: url("data:image/svg+xml,%3Csvg width='72' height='72' viewBox='0 0 72 72' xmlns='http://www.w3.org/2000/svg'%3E%3Cg fill='none' stroke='%23ffffff' stroke-width='1'%3E%3Cpath d='M36 0L72 36L36 72L0 36Z'/%3E%3Ccircle cx='36' cy='36' r='14'/%3E%3Cpath d='M0 0L18 18M72 0L54 18M0 72L18 54M72 72L54 54'/%3E%3C/g%3E%3C/svg%3E");
+  background-size: 72px 72px;
+}
+
+.glass-info-card {
+  background: rgb(255 255 255 / 0.11);
+  backdrop-filter: blur(14px) saturate(150%);
+  -webkit-backdrop-filter: blur(14px) saturate(150%);
+  border: 1px solid rgb(255 255 255 / 0.2);
+  box-shadow: 0 10px 30px rgb(0 0 0 / 0.14);
+}
+
+/* -------------------------------------------------------------------------- */
+/*  Dark-mode elevation: neutralize muddying drop shadows                     */
 /* -------------------------------------------------------------------------- */
 html[data-theme='dark'] .shadow-sm,
 html[data-theme='dark'] .shadow,
@@ -116,14 +298,25 @@ html[data-theme='dark'] .shadow-xl {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Dark-mode readability tweaks for brand text and semantic status badges    */
+/*  Dark-mode readability tweaks for brand, gold & semantic status badges     */
 /* -------------------------------------------------------------------------- */
 html[data-theme='dark'] .text-brand-700 {
-  color: oklch(75.4% 0.139 234);
+  color: oklch(76.5% 0.106 202);
 }
 html[data-theme='dark'] .hover\:text-brand-700:hover,
 html[data-theme='dark'] .hover\:text-brand-800:hover {
-  color: oklch(82.8% 0.101 234);
+  color: oklch(82.4% 0.095 202);
+}
+
+html[data-theme='dark'] .text-gold-600,
+html[data-theme='dark'] .text-gold-700 {
+  color: oklch(86.5% 0.114 88);
+}
+html[data-theme='dark'] .bg-gold-50 {
+  background-color: oklch(85.4% 0.116 88 / 0.14);
+}
+html[data-theme='dark'] .border-gold-200 {
+  border-color: oklch(85.4% 0.116 88 / 0.34);
 }
 
 html[data-theme='dark'] .bg-emerald-50 {
@@ -189,43 +382,35 @@ html[data-theme='dark'] .hover\:bg-rose-50:hover {
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Gradients — interpolated in OKLCH so the blend stays saturated instead    */
-/*  of passing through the grey midpoint sRGB produces. The first declaration */
-/*  is a fallback for browsers without gradient colour-space support.         */
+/*  Teal Gradients (Hero & Trust Card)                                        */
 /* -------------------------------------------------------------------------- */
 .bg-hero-gradient {
   background-image: linear-gradient(
     to bottom right,
-    oklch(37.9% 0.138 265.5),
-    oklch(28.2% 0.087 267.9),
-    oklch(20.8% 0.04 265.8)
-  );
-  background-image: linear-gradient(
-    to bottom right in oklch,
-    oklch(37.9% 0.138 265.5),
-    oklch(28.2% 0.087 267.9),
-    oklch(20.8% 0.04 265.8)
+    #063d46,
+    #0b6e7c,
+    #08434d
   );
 }
 
 .bg-trust-gradient {
   background-image: linear-gradient(
     to bottom right,
-    oklch(37.9% 0.138 265.5),
-    oklch(28.2% 0.087 267.9)
+    #074853,
+    #0b6e7c
   );
+}
+
+html[data-theme='dark'] .bg-trust-gradient {
   background-image: linear-gradient(
-    to bottom right in oklch,
-    oklch(37.9% 0.138 265.5),
-    oklch(28.2% 0.087 267.9)
+    to bottom right,
+    #0c2730,
+    #0b505d
   );
 }
 
 /* -------------------------------------------------------------------------- */
-/*  Iconography — Lucide stroke width follows the font weight of the text it  */
-/*  sits beside. Font-weight utilities set --icon-stroke and every SVG reads  */
-/*  it, so the nearest weighted ancestor always wins (CSS beats the SVG       */
-/*  stroke-width attribute). Default 1.5 matches regular 400 text.            */
+/*  Iconography — Lucide stroke width matches nearby font weight              */
 /* -------------------------------------------------------------------------- */
 svg.lucide {
   stroke-width: var(--icon-stroke, 1.5);
@@ -235,16 +420,13 @@ svg.lucide {
 .font-semibold { --icon-stroke: 2; }
 .font-bold { --icon-stroke: 2.25; }
 
-/* Explicit overrides for icons whose weighted label is a sibling, not a parent */
 .icon-regular { --icon-stroke: 1.5; }
 .icon-medium { --icon-stroke: 1.75; }
 .icon-semibold { --icon-stroke: 2; }
 .icon-bold { --icon-stroke: 2.25; }
 
 /* -------------------------------------------------------------------------- */
-/*  Horizontal scrollers — fade the edges that have more content behind them. */
-/*  --fade-start / --fade-end are toggled by JS (0px when at that edge), so a */
-/*  scroller that fits entirely shows no fade at all.                         */
+/*  Horizontal scrollers with dynamic edge fade                               */
 /* -------------------------------------------------------------------------- */
 .scroll-fade-x {
   --fade-size: 24px;
@@ -285,8 +467,146 @@ select option {
   color: oklch(var(--c-slate-900));
 }
 
-body {
-  background-color: oklch(var(--surface-0));
-  color: oklch(var(--c-slate-900));
-  transition: background-color 0.2s ease, color 0.2s ease;
+/* -------------------------------------------------------------------------- */
+/*  Enterprise Admin Console — Dark Badges, Severity Stripes, Skeleton, Drawer */
+/* -------------------------------------------------------------------------- */
+.severity-stripe-critical {
+  border-inline-start: 4px solid #dc2626 !important;
+}
+.severity-stripe-escalated {
+  border-inline-start: 4px solid #7c3aed !important;
+}
+.severity-stripe-high {
+  border-inline-start: 4px solid #d99b26 !important;
+}
+.severity-stripe-normal {
+  border-inline-start: 4px solid oklch(var(--c-brand-500)) !important;
+}
+
+/* Native Obsidian dark-mode semantic badge pills */
+html[data-theme='dark'] .admin-console .bg-red-50 {
+  background-color: rgb(220 38 38 / 0.14) !important;
+}
+html[data-theme='dark'] .admin-console .text-red-700 {
+  color: #fca5a5 !important;
+}
+html[data-theme='dark'] .admin-console .border-red-200 {
+  border-color: rgb(248 113 113 / 0.32) !important;
+}
+
+html[data-theme='dark'] .admin-console .bg-amber-50 {
+  background-color: rgb(217 119 6 / 0.14) !important;
+}
+html[data-theme='dark'] .admin-console .text-amber-800,
+html[data-theme='dark'] .admin-console .text-amber-700 {
+  color: #fcd34d !important;
+}
+html[data-theme='dark'] .admin-console .border-amber-200 {
+  border-color: rgb(251 191 36 / 0.32) !important;
+}
+
+html[data-theme='dark'] .admin-console .bg-blue-50 {
+  background-color: rgb(37 99 235 / 0.14) !important;
+}
+html[data-theme='dark'] .admin-console .text-blue-700 {
+  color: #93c5fd !important;
+}
+html[data-theme='dark'] .admin-console .border-blue-200 {
+  border-color: rgb(96 165 250 / 0.32) !important;
+}
+
+html[data-theme='dark'] .admin-console .bg-teal-50 {
+  background-color: rgb(14 138 156 / 0.16) !important;
+}
+html[data-theme='dark'] .admin-console .text-teal-700 {
+  color: #67e8f9 !important;
+}
+html[data-theme='dark'] .admin-console .border-teal-200 {
+  border-color: rgb(34 211 238 / 0.32) !important;
+}
+
+html[data-theme='dark'] .admin-console .bg-emerald-50 {
+  background-color: rgb(5 150 105 / 0.15) !important;
+}
+html[data-theme='dark'] .admin-console .text-emerald-700 {
+  color: #6ee7b7 !important;
+}
+html[data-theme='dark'] .admin-console .border-emerald-200 {
+  border-color: rgb(52 211 153 / 0.3) !important;
+}
+
+html[data-theme='dark'] .admin-console .bg-purple-50 {
+  background-color: rgb(124 58 237 / 0.16) !important;
+}
+html[data-theme='dark'] .admin-console .text-purple-700 {
+  color: #d8b4fe !important;
+}
+html[data-theme='dark'] .admin-console .border-purple-200 {
+  border-color: rgb(167 139 250 / 0.32) !important;
+}
+
+@keyframes adminShimmer {
+  0% { background-position: -200% 0; }
+  100% { background-position: 200% 0; }
+}
+
+.admin-skeleton {
+  background: linear-gradient(
+    90deg,
+    oklch(var(--surface-2)) 25%,
+    oklch(var(--c-slate-200) / 0.55) 50%,
+    oklch(var(--surface-2)) 75%
+  );
+  background-size: 200% 100%;
+  animation: adminShimmer 1.4s infinite linear;
+}
+
+@keyframes adminDrawerSlide {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+.admin-drawer-panel {
+  animation: adminDrawerSlide 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Moderation Panel Tabs Horizontal Slider */
+.admin-tabs-slider {
+  scrollbar-width: thin;
+  scrollbar-color: oklch(var(--c-slate-300)) transparent;
+  scroll-behavior: smooth;
+  cursor: grab;
+}
+
+.admin-tabs-slider.is-dragging {
+  scroll-behavior: auto;
+  cursor: grabbing;
+  user-select: none;
+}
+
+.admin-tabs-slider::-webkit-scrollbar {
+  height: 6px;
+}
+
+.admin-tabs-slider::-webkit-scrollbar-track {
+  background: oklch(var(--surface-2));
+  border-radius: 9999px;
+  margin-inline: 6px;
+}
+
+.admin-tabs-slider::-webkit-scrollbar-thumb {
+  background: oklch(var(--c-slate-300));
+  border-radius: 9999px;
+  cursor: grab;
+}
+
+.admin-tabs-slider::-webkit-scrollbar-thumb:hover,
+.admin-tabs-slider::-webkit-scrollbar-thumb:active {
+  background: oklch(var(--c-brand-600));
 }

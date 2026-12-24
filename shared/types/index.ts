@@ -27,9 +27,26 @@ export type ReportStatus = 'PENDING' | 'RESOLVED' | 'DISMISSED';
 
 export type ModerationActionType =
   | 'DELETE_POST'
+  | 'DELETE_COMMENT'
   | 'APPROVE_POST'
+  | 'APPROVE_COMMENT'
   | 'DISMISS_REPORT'
   | 'KEEP_POST';
+
+export type SanctionType =
+  | 'WARNING'
+  | 'MUTE'
+  | 'RESTRICT_POSTING'
+  | 'LIFT_MUTE'
+  | 'RESTORE_POSTING'
+  | 'SUSPEND'
+  | 'REACTIVATE';
+
+export type ChatReportActionType =
+  | 'DISMISS'
+  | 'WARN'
+  | 'MUTE'
+  | 'RESTRICT_POSTING';
 
 export type UploadCategory =
   | 'avatar'
@@ -75,6 +92,12 @@ export interface AuthUser {
   role: UserRole;
   emailVerified?: boolean;
   isVerified: boolean;
+  isActive?: boolean;
+  mutedUntil?: string | null;
+  muteReason?: string | null;
+  isPostingRestricted?: boolean;
+  restrictionReason?: string | null;
+  warningsCount?: number;
   profile: {
     fullName: string;
     studentId?: string;
@@ -433,7 +456,9 @@ export interface CampusEvent {
 
 export interface PostReport {
   reportId: string;
+  targetType?: 'POST' | 'COMMENT';
   postId: string;
+  commentId?: string | null;
   reportedBy: string;
   reason: string;
   description?: string | null;
@@ -442,6 +467,97 @@ export interface PostReport {
   reviewNote?: string | null;
   reportedAt: string;
   reviewedAt?: string | null;
+  uniqueReporterCount?: number;
+  isHighPriority?: boolean;
+}
+
+export interface DeletedPostItem {
+  postId: string;
+  postType: PostType;
+  visibility: PostVisibility;
+  content: string;
+  attachments: PostAttachment[];
+  createdAt: string;
+  deletedAt: string | null;
+  deletionReason: string | null;
+  author: PostAuthor;
+  deletedBy: {
+    userId: string;
+    fullName: string;
+    username: string;
+    role: UserRole;
+  } | null;
+}
+
+export interface ChatContextMessage {
+  messageId: string;
+  senderId: string;
+  senderName: string;
+  senderUsername: string;
+  senderRole: UserRole;
+  content: string;
+  attachments: PostAttachment[];
+  isDeleted: boolean;
+  isReportedMessage?: boolean;
+  createdAt: string;
+}
+
+export interface ChatReportItem {
+  reportId: string;
+  messageId: string;
+  roomType: 'course' | 'club';
+  roomId: string;
+  roomTitle: string;
+  reason: string;
+  description?: string | null;
+  status: ReportStatus;
+  resolutionAction?: string | null;
+  reportedAt: string;
+  reviewedAt?: string | null;
+  reviewNote?: string | null;
+  uniqueReporterCount: number;
+  isHighPriority: boolean;
+  message: {
+    messageId: string;
+    content: string;
+    attachments: PostAttachment[];
+    isDeleted: boolean;
+    createdAt: string;
+  };
+  reporter: {
+    userId: string;
+    fullName: string;
+    username: string;
+  };
+  offender: {
+    userId: string;
+    fullName: string;
+    username: string;
+    universityEmail: string;
+    warningsCount: number;
+    mutedUntil?: string | null;
+    isPostingRestricted: boolean;
+  };
+}
+
+export interface SupportAppealItem {
+  appealId: string;
+  userId: string;
+  message: string;
+  status: 'PENDING' | 'APPROVED' | 'REJECTED';
+  reviewedBy?: string | null;
+  reviewNote?: string | null;
+  createdAt: string;
+  reviewedAt?: string | null;
+  user?: {
+    userId: string;
+    fullName: string;
+    username: string;
+    universityEmail: string;
+    isPostingRestricted: boolean;
+    restrictionReason?: string | null;
+    warningsCount: number;
+  };
 }
 
 export interface AdminAuditLog {
@@ -509,4 +625,84 @@ export interface ApiErrorResponse {
     message: string;
     details?: ApiErrorDetail[];
   };
+}
+
+// ============================================================================
+// AI CUSTOMER SUPPORT & HUMAN-IN-THE-LOOP (HITL)
+// ============================================================================
+
+export type SupportSessionState =
+  | 'BOT_ACTIVE'
+  | 'WAITING_FOR_HUMAN'
+  | 'HUMAN_ACTIVE';
+
+export type SupportMessageSender = 'user' | 'bot' | 'agent' | 'system';
+
+export interface SupportSourceCitation {
+  chunkId: number;
+  documentId: string;
+  documentTitle: string;
+  chunkIndex: number;
+  score: number;
+  excerpt: string;
+}
+
+export interface SupportSession {
+  sessionId: string;
+  userId?: string | null;
+  studentUsername?: string | null;
+  studentRole?: UserRole | null;
+  studentAvatarUrl?: string | null;
+  state: SupportSessionState;
+  visitorName: string;
+  visitorEmail?: string | null;
+  origin?: string | null;
+  clientIp?: string | null;
+  assignedAgentId?: string | null;
+  assignedAgent?: string | null;
+  escalationReason?: string | null;
+  messageCount?: number;
+  lastMessagePreview?: string | null;
+  lastMessageSender?: SupportMessageSender | null;
+  visitorOnline: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastMessageAt: string;
+}
+
+export interface SupportMessage {
+  messageId: number;
+  sessionId: string;
+  sender: SupportMessageSender;
+  content: string;
+  metadata: Record<string, unknown>;
+  createdAt: string;
+}
+
+export interface SupportKbDocument {
+  documentId: string;
+  title: string;
+  sourceType: 'text' | 'markdown' | 'file';
+  contentHash: string;
+  chunkCount: number;
+  charCount: number;
+  embeddingModel?: string | null;
+  createdAt: string;
+}
+
+export interface SupportKbStats {
+  documentCount: number;
+  chunkCount: number;
+  embeddingModels: string[];
+}
+
+export interface SupportAiHealthInfo {
+  provider: 'openai' | 'gemini';
+  chatModel: string;
+  embeddingModel: string;
+  configured: boolean;
+  chunkSize: number;
+  chunkOverlap: number;
+  topK: number;
+  minSimilarity: number;
 }

@@ -16,6 +16,7 @@ export interface EnvConfig {
   dbEnforceRls: 'auto' | 'true' | 'false';
   databaseUrl: string;
   databaseSsl: boolean;
+  databaseSslRejectUnauthorized: boolean;
   pgliteDataDir: string;
   autoMigrate: boolean;
   autoSeed: boolean;
@@ -38,6 +39,19 @@ export interface EnvConfig {
   uploadStorageDir: string;
   uploadMaxSizeBytes: number;
   uploadPresignedExpiresSeconds: number;
+  llmProvider: 'openai' | 'gemini';
+  llmApiKey: string;
+  openaiModel: string;
+  openaiEmbeddingModel: string;
+  geminiModel: string;
+  geminiEmbeddingModel: string;
+  ragChunkSize: number;
+  ragChunkOverlap: number;
+  ragTopK: number;
+  ragMinSimilarity: number;
+  supportRateLimitRequests: number;
+  supportRateLimitWindowSeconds: number;
+  escalationWebhookUrl: string;
 }
 
 const parseBoolean = (val: string | undefined, defaultVal: boolean): boolean => {
@@ -50,6 +64,33 @@ const parseNumber = (val: string | undefined, defaultVal: number): number => {
   const parsed = Number(val);
   return Number.isNaN(parsed) ? defaultVal : parsed;
 };
+
+const parseFloatNumber = (val: string | undefined, defaultVal: number): number => {
+  if (val === undefined || val === '') return defaultVal;
+  const parsed = Number.parseFloat(val);
+  return Number.isNaN(parsed) ? defaultVal : parsed;
+};
+
+function resolveLlmProvider(): 'openai' | 'gemini' {
+  const explicit = (process.env.LLM_PROVIDER || '').trim().toLowerCase();
+  if (explicit === 'gemini') return 'gemini';
+  if (explicit === 'openai') return 'openai';
+  if (!process.env.OPENAI_API_KEY && process.env.GEMINI_API_KEY) {
+    return 'gemini';
+  }
+  return 'openai';
+}
+
+function resolveLlmApiKey(): string {
+  const raw = (
+    process.env.LLM_API_KEY ||
+    process.env.OPENAI_API_KEY ||
+    process.env.GEMINI_API_KEY ||
+    ''
+  ).trim();
+  if (!raw || raw === 'your_api_key_here') return '';
+  return raw;
+}
 
 const parseTrustProxy = (
   val: string | undefined
@@ -93,11 +134,18 @@ export const env: EnvConfig = {
     (process.env.DB_ENFORCE_RLS as EnvConfig['dbEnforceRls']) || 'auto',
   databaseUrl,
   databaseSsl: parseBoolean(process.env.DATABASE_SSL, defaultDatabaseSsl),
+  databaseSslRejectUnauthorized: parseBoolean(
+    process.env.DATABASE_SSL_REJECT_UNAUTHORIZED,
+    process.env.NODE_ENV === 'production'
+  ),
   pgliteDataDir:
     process.env.PGLITE_DATA_DIR ||
     path.resolve(process.cwd(), 'database', '.pgdata'),
   autoMigrate: parseBoolean(process.env.AUTO_MIGRATE, true),
-  autoSeed: parseBoolean(process.env.AUTO_SEED, true),
+  autoSeed: parseBoolean(
+    process.env.AUTO_SEED,
+    process.env.NODE_ENV !== 'production'
+  ),
   serveFrontend: parseBoolean(
     process.env.SERVE_FRONTEND,
     process.env.NODE_ENV !== 'test'
@@ -147,6 +195,29 @@ export const env: EnvConfig = {
     process.env.UPLOAD_PRESIGNED_EXPIRES_SECONDS,
     900
   ),
+  llmProvider: resolveLlmProvider(),
+  llmApiKey: resolveLlmApiKey(),
+  openaiModel: (process.env.OPENAI_MODEL || 'gpt-4o-mini').trim(),
+  openaiEmbeddingModel: (
+    process.env.OPENAI_EMBEDDING_MODEL || 'text-embedding-3-small'
+  ).trim(),
+  geminiModel: (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim(),
+  geminiEmbeddingModel: (
+    process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-001'
+  ).trim(),
+  ragChunkSize: parseNumber(process.env.RAG_CHUNK_SIZE, 500),
+  ragChunkOverlap: parseNumber(process.env.RAG_CHUNK_OVERLAP, 100),
+  ragTopK: parseNumber(process.env.RAG_TOP_K, 4),
+  ragMinSimilarity: parseFloatNumber(process.env.RAG_MIN_SIMILARITY, 0.35),
+  supportRateLimitRequests: parseNumber(
+    process.env.SUPPORT_RATE_LIMIT_REQUESTS,
+    25
+  ),
+  supportRateLimitWindowSeconds: parseNumber(
+    process.env.SUPPORT_RATE_LIMIT_WINDOW_SECONDS,
+    60
+  ),
+  escalationWebhookUrl: (process.env.ESCALATION_WEBHOOK_URL || '').trim(),
 };
 
 if (env.nodeEnv === 'production') {

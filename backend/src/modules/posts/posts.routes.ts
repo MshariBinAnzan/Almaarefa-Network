@@ -1,7 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { z } from 'zod';
 import { db } from '../../config/db.js';
-import { authenticate } from '../../middlewares/auth.js';
+import { authenticate, requireCanWrite } from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
 import {
   ConflictError,
@@ -22,12 +22,14 @@ import {
 } from '../../../../shared/types/index.js';
 import { canManageClub } from '../clubs/clubs.routes.js';
 import { notificationsService } from '../notifications/notifications.service.js';
+import { evaluateWatchlistText } from '../moderation/watchlist.service.js';
+import { safeHttpUrlSchema } from '../../utils/url.js';
 
 const router = Router();
 
 const attachmentSchema = z.object({
   type: z.enum(['IMAGE', 'DOCUMENT']),
-  url: z.string().url('Attachment URL must be a valid URL').max(1000),
+  url: safeHttpUrlSchema('Attachment URL must be a valid HTTP or HTTPS URL', 1000),
   name: z.string().trim().min(1).max(255),
   mimeType: z.string().trim().max(150).optional(),
   sizeBytes: z.number().int().nonnegative().optional(),
@@ -395,7 +397,7 @@ router.get(
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 (SELECT COUNT(*)::text FROM post_reactions r WHERE r.post_id = p.post_id) AS likes_count,
-                (SELECT COUNT(*)::text FROM post_comments c WHERE c.post_id = p.post_id AND c.is_deleted = FALSE) AS comments_count,
+                (SELECT COUNT(*)::text FROM post_comments c WHERE c.post_id = p.post_id AND c.is_deleted = FALSE AND c.is_quarantined = FALSE) AS comments_count,
                 EXISTS (
                   SELECT 1 FROM post_reactions r2
                   WHERE r2.post_id = p.post_id AND r2.user_id = $${userIdIdx}
@@ -426,6 +428,7 @@ router.get(
 router.post(
   '/',
   authenticate,
+  requireCanWrite,
   validate({ body: createPostSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -538,6 +541,14 @@ router.post(
         await syncClubFilesForPost(postId, clubId, userId, attachments);
       }
 
+      await evaluateWatchlistText({
+        content,
+        targetType: 'POST',
+        authorId: userId,
+        authorRole: req.user!.role,
+        postId,
+      });
+
       const postRes = await db.query<RawPostRow>(
         `SELECT p.post_id, p.author_id,
                 pr.full_name AS author_full_name,
@@ -579,7 +590,7 @@ router.get(
       const moderationFilter =
         req.user!.role === 'ADMIN' ? '' : "AND p.moderation_status = 'APPROVED'";
 
-      const postRes = await db.query<RawPostRow>(
+      const postRes = await db.query<RawPostRow & { visibility: string }>(
         `SELECT p.post_id, p.author_id,
                 pr.full_name AS author_full_name,
                 pr.username AS author_username,
@@ -587,10 +598,10 @@ router.get(
                 u.is_verified AS author_is_verified,
                 d.name AS author_department_name,
                 d.code AS author_department_code,
-                p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
+                p.club_id, p.class_group_id, p.post_type, p.visibility, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 (SELECT COUNT(*)::text FROM post_reactions r WHERE r.post_id = p.post_id) AS likes_count,
-                (SELECT COUNT(*)::text FROM post_comments c WHERE c.post_id = p.post_id AND c.is_deleted = FALSE) AS comments_count,
+                (SELECT COUNT(*)::text FROM post_comments c WHERE c.post_id = p.post_id AND c.is_deleted = FALSE AND c.is_quarantined = FALSE) AS comments_count,
                 EXISTS (
                   SELECT 1 FROM post_reactions r2
                   WHERE r2.post_id = p.post_id AND r2.user_id = $2
@@ -611,7 +622,38 @@ router.get(
         throw new NotFoundError('Post not found.');
       }
 
-      return sendSuccess(res, formatPostRow(postRes.rows[0]));
+      const row = postRes.rows[0];
+      if (
+        row.visibility !== 'PUBLIC' &&
+        row.author_id !== userId &&
+        req.user!.role !== 'ADMIN'
+      ) {
+        if (row.class_group_id) {
+          const memberRes = await db.query(
+            `SELECT membership_id FROM class_group_members
+             WHERE group_id = $1 AND user_id = $2`,
+            [row.class_group_id, userId]
+          );
+          if (memberRes.rowCount === 0) {
+            throw new ForbiddenError(
+              'You must be a member of this class group to view this post.'
+            );
+          }
+        } else if (row.club_id) {
+          const clubMemberRes = await db.query(
+            `SELECT membership_id FROM club_members
+             WHERE club_id = $1 AND user_id = $2 AND status = 'ACTIVE'`,
+            [row.club_id, userId]
+          );
+          if (clubMemberRes.rowCount === 0) {
+            throw new ForbiddenError(
+              'You must be an active member of this club to view this post.'
+            );
+          }
+        }
+      }
+
+      return sendSuccess(res, formatPostRow(row));
     } catch (err) {
       next(err);
     }
@@ -622,6 +664,7 @@ router.get(
 router.patch(
   '/:postId',
   authenticate,
+  requireCanWrite,
   validate({ body: updatePostSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -695,6 +738,16 @@ router.patch(
         );
       }
 
+      if (req.body.content !== undefined && req.body.content !== curr.content) {
+        await evaluateWatchlistText({
+          content: req.body.content,
+          targetType: 'POST',
+          authorId: curr.author_id,
+          authorRole: req.user!.role,
+          postId,
+        });
+      }
+
       const updated = await db.query<RawPostRow>(
         `SELECT p.post_id, p.author_id,
                 pr.full_name AS author_full_name,
@@ -706,7 +759,7 @@ router.patch(
                 p.club_id, p.class_group_id, p.post_type, p.content, p.attachments,
                 p.moderation_status, p.created_at, p.updated_at,
                 (SELECT COUNT(*)::text FROM post_reactions r WHERE r.post_id = p.post_id) AS likes_count,
-                (SELECT COUNT(*)::text FROM post_comments c WHERE c.post_id = p.post_id AND c.is_deleted = FALSE) AS comments_count,
+                (SELECT COUNT(*)::text FROM post_comments c WHERE c.post_id = p.post_id AND c.is_deleted = FALSE AND c.is_quarantined = FALSE) AS comments_count,
                 EXISTS (
                   SELECT 1 FROM post_reactions r2
                   WHERE r2.post_id = p.post_id AND r2.user_id = $2
@@ -942,6 +995,9 @@ router.get(
         throw new NotFoundError('Post not found.');
       }
 
+      const quarantineFilter =
+        req.user!.role === 'ADMIN' ? '' : 'AND c.is_quarantined = FALSE';
+
       const listRes = await db.query<{
         comment_id: string;
         post_id: string;
@@ -964,7 +1020,7 @@ router.get(
          INNER JOIN users u ON u.user_id = c.author_id
          INNER JOIN profiles pr ON pr.user_id = c.author_id
          LEFT JOIN departments d ON d.department_id = pr.department_id
-         WHERE c.post_id = $1 AND c.is_deleted = FALSE
+         WHERE c.post_id = $1 AND c.is_deleted = FALSE ${quarantineFilter}
          ORDER BY c.created_at ASC`,
         [postId]
       );
@@ -997,6 +1053,7 @@ router.get(
 router.post(
   '/:postId/comments',
   authenticate,
+  requireCanWrite,
   validate({ body: createCommentSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -1051,6 +1108,15 @@ router.post(
 
       const c = inserted.rows[0];
 
+      const watchRes = await evaluateWatchlistText({
+        content,
+        targetType: 'COMMENT',
+        authorId: userId,
+        authorRole: req.user!.role,
+        postId,
+        commentId: c.comment_id,
+      });
+
       const authorRes = await db.query<{
         full_name: string;
         username: string;
@@ -1067,27 +1133,29 @@ router.post(
       );
       const author = authorRes.rows[0];
 
-      if (parentCommentAuthorId && parentCommentAuthorId !== userId) {
-        await notificationsService.createNotification({
-          userId: parentCommentAuthorId,
-          type: 'THREAD_REPLY',
-          title: 'New Reply to Your Comment',
-          message: `${author.full_name} replied to your comment: "${content.slice(0, 80)}"`,
-          referenceType: 'POST',
-          referenceId: postId,
-        });
-      }
+      if (!watchRes.quarantined) {
+        if (parentCommentAuthorId && parentCommentAuthorId !== userId) {
+          await notificationsService.createNotification({
+            userId: parentCommentAuthorId,
+            type: 'THREAD_REPLY',
+            title: 'New Reply to Your Comment',
+            message: `${author.full_name} replied to your comment: "${content.slice(0, 80)}"`,
+            referenceType: 'POST',
+            referenceId: postId,
+          });
+        }
 
-      const postAuthorId = postRes.rows[0].author_id;
-      if (postAuthorId !== userId && postAuthorId !== parentCommentAuthorId) {
-        await notificationsService.createNotification({
-          userId: postAuthorId,
-          type: 'THREAD_REPLY',
-          title: 'New Reply on Your Post',
-          message: `${author.full_name} commented on your post: "${content.slice(0, 80)}"`,
-          referenceType: 'POST',
-          referenceId: postId,
-        });
+        const postAuthorId = postRes.rows[0].author_id;
+        if (postAuthorId !== userId && postAuthorId !== parentCommentAuthorId) {
+          await notificationsService.createNotification({
+            userId: postAuthorId,
+            type: 'THREAD_REPLY',
+            title: 'New Reply on Your Post',
+            message: `${author.full_name} commented on your post: "${content.slice(0, 80)}"`,
+            referenceType: 'POST',
+            referenceId: postId,
+          });
+        }
       }
 
       return sendCreated(res, {

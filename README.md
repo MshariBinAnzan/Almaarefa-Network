@@ -6,9 +6,9 @@ A private, verified, and unified digital campus community platform designed spec
 
 ## 📚 Project Documentation & Specifications
 
-1. **[Project Graduation Documentation](file:///c:/Users/nord1/Desktop/Graduation%20Project/Project%20graduation.md):** Complete project vision, problem statement, competitive benchmark, functional and non-functional requirements.
-2. **[Database Schema (PostgreSQL)](file:///c:/Users/nord1/Desktop/Graduation%20Project/schema.sql):** Production database schema with tables, constraints, foreign keys, and performance indexes.
-3. **[Frontend & Backend Integration Plan](file:///c:/Users/nord1/Desktop/Graduation%20Project/FRONTEND_BACKEND_INTEGRATION_PLAN.md):** The master contract, API specifications, shared TypeScript interfaces, Git workflow, mocking strategy, and synchronized sprint milestones for parallel development.
+1. **[Project Graduation Documentation](./GRADUATION_PROJECT.md):** Complete project vision, problem statement, competitive benchmark, functional and non-functional requirements.
+2. **[Database Schema (PostgreSQL)](./backend/database/schema.sql):** Consolidated database schema with tables, constraints, foreign keys, and performance indexes.
+3. **[Frontend & Backend Integration Plan](./FRONTEND_BACKEND_INTEGRATION_PLAN.md):** The master contract, API specifications, shared TypeScript interfaces, Git workflow, mocking strategy, and synchronized sprint milestones for parallel development.
 
 ---
 

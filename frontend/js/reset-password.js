@@ -7,8 +7,12 @@
   const errBox = document.getElementById('reset-error');
   const successBox = document.getElementById('reset-success');
   const successText = document.getElementById('reset-success-text');
+  const t = (k, p) => (window.I18n ? window.I18n.t(k, p) : k);
 
-  function showError(msg) {
+  let lastErrKey = null;
+
+  function showError(msg, key = null) {
+    lastErrKey = key;
     if (!errBox) return;
     errBox.textContent = msg;
     errBox.classList.remove('hidden');
@@ -16,6 +20,7 @@
   }
 
   function showSuccess(msg) {
+    lastErrKey = null;
     if (!successBox || !successText) return;
     successText.textContent = msg;
     successBox.classList.remove('hidden');
@@ -42,16 +47,24 @@
   if (recovery.errorDesc) {
     showError(recovery.errorDesc);
   } else if (!recovery.accessToken && !recovery.tokenHash && !recovery.token) {
-    showError('Invalid or missing password reset link. Please request a new reset email from the Sign In page.');
+    showError(t('auth.invalidResetLink'), 'auth.invalidResetLink');
     if (submitBtn) submitBtn.disabled = true;
   }
 
+  window.addEventListener('almaarefa:lang-change', () => {
+    if (lastErrKey && errBox && !errBox.classList.contains('hidden')) {
+      errBox.textContent = t(lastErrKey);
+    }
+  });
+
   form?.addEventListener('input', () => {
+    lastErrKey = null;
     errBox?.classList.add('hidden');
   });
 
   form?.addEventListener('submit', async (e) => {
     e.preventDefault();
+    lastErrKey = null;
     errBox?.classList.add('hidden');
 
     const newPassword = newPassInput?.value || '';
@@ -65,13 +78,13 @@
     }
 
     if (newPassword !== confirmPassword) {
-      showError('Passwords do not match.');
+      showError(t('auth.passwordsDoNotMatch'), 'auth.passwordsDoNotMatch');
       confirmPassInput?.focus();
       return;
     }
 
     if (submitBtn) submitBtn.disabled = true;
-    if (btnLabel) btnLabel.textContent = 'Updating Password…';
+    if (btnLabel) btnLabel.textContent = t('auth.updatingPasswordBtn');
 
     try {
       await window.AuthService.resetPassword({
@@ -82,14 +95,14 @@
         token: recovery.token,
       });
       form.classList.add('hidden');
-      showSuccess('Your password has been updated! Redirecting you to Sign In…');
+      showSuccess(t('auth.passwordUpdatedRedirect'));
       setTimeout(() => {
         window.location.href = '/login.html?reset=success';
       }, 1500);
     } catch (err) {
-      showError(err?.message || 'Unable to reset password. The reset link may have expired.');
+      showError(err?.message || t('auth.unableResetPassword'));
       if (submitBtn) submitBtn.disabled = false;
-      if (btnLabel) btnLabel.textContent = 'Update Password';
+      if (btnLabel) btnLabel.textContent = t('auth.updatePasswordBtn');
     }
   });
 })();

@@ -1,53 +1,103 @@
 (function () {
   const STORAGE_KEY = 'almaarefa-theme';
+  const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)';
 
-  function getSavedTheme() {
-    const raw = localStorage.getItem(STORAGE_KEY);
+  function normalizePreference(raw) {
     if (raw === 'dark' || raw === 'night') return 'dark';
     if (raw === 'light' || raw === 'paper' || raw === 'day') return 'light';
-    return window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+    if (raw === 'system') return 'system';
+    return 'system';
+  }
+
+  function getThemePreference() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (raw) return normalizePreference(raw);
+    } catch {
+      // Ignore storage access errors
+    }
+    return 'system';
+  }
+
+  function resolveTheme(preference) {
+    const pref = normalizePreference(preference);
+    if (pref === 'dark') return 'dark';
+    if (pref === 'light') return 'light';
+    return window.matchMedia && window.matchMedia(DARK_MEDIA_QUERY).matches
       ? 'dark'
       : 'light';
   }
 
-  function applyTheme(theme) {
-    document.documentElement.setAttribute('data-theme', theme);
-    localStorage.setItem(STORAGE_KEY, theme);
-    renderThemeSwitchers(theme);
+  function getSavedTheme() {
+    return resolveTheme(getThemePreference());
+  }
+
+  function applyTheme(preference) {
+    const pref = normalizePreference(preference);
+    const resolved = resolveTheme(pref);
+    document.documentElement.setAttribute('data-theme', resolved);
+    try {
+      localStorage.setItem(STORAGE_KEY, pref);
+    } catch {
+      // Ignore storage access errors
+    }
+    renderThemeSwitchers(resolved);
+    try {
+      window.dispatchEvent(
+        new CustomEvent('almaarefa:theme-change', {
+          detail: { preference: pref, resolved },
+        })
+      );
+    } catch {
+      // Ignore event dispatch errors
+    }
   }
 
   function renderThemeSwitchers(theme) {
     const containers = document.querySelectorAll('[data-theme-switcher]');
+    const isLight = theme === 'light';
+    const t = window.I18n?.t?.bind(window.I18n);
+    const groupAria = t ? t('common.themeGroupAria') : 'Color theme';
+    const lightLabel = t ? t('common.themeLight') : 'Light';
+    const darkLabel = t ? t('common.themeDark') : 'Dark';
+    const lightTitle = t ? t('common.themeLightTitle') : 'Light — Premium Ivory';
+    const darkTitle = t ? t('common.themeDarkTitle') : 'Dark — Obsidian & Luminous Teal';
     containers.forEach((container) => {
-      const isLight = theme === 'light';
-      // Nested radius: outer rounded-xl (12px) - p-1 (4px) = inner rounded-lg (8px)
       container.innerHTML = `
-        <div role="radiogroup" aria-label="Color theme" class="inline-flex items-center gap-0.5 bg-slate-100 p-1 rounded-xl border border-line">
+        <div
+          role="radiogroup"
+          aria-label="${groupAria}"
+          class="relative inline-flex items-center p-1 rounded-full bg-surface-2 border border-line shadow-sm"
+        >
           <button
             type="button"
             role="radio"
             data-set-theme="light"
             aria-checked="${isLight}"
-            title="Light — Warm sand & Almaarefa teal"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              isLight ? 'bg-surface-3 text-brand-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            title="${lightTitle}"
+            class="relative z-10 inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-xs font-semibold transition-all duration-200 cursor-pointer ${
+              isLight
+                ? 'bg-surface-3 text-brand-700 shadow-sm ring-1 ring-line'
+                : 'text-slate-500 hover:text-slate-900'
             }"
           >
-            <i data-lucide="sun" class="w-3.5 h-3.5"></i>
-            <span>Light</span>
+            <i data-lucide="sun" class="w-3.5 h-3.5 ${isLight ? 'text-gold-600' : ''}"></i>
+            <span class="hidden sm:inline">${lightLabel}</span>
           </button>
           <button
             type="button"
             role="radio"
             data-set-theme="dark"
             aria-checked="${!isLight}"
-            title="Dark — Obsidian dark theme for night study"
-            class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
-              !isLight ? 'bg-surface-3 text-brand-700 shadow-sm' : 'text-slate-600 hover:text-slate-900'
+            title="${darkTitle}"
+            class="relative z-10 inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-full text-xs font-semibold transition-all duration-200 cursor-pointer ${
+              !isLight
+                ? 'bg-surface-3 text-brand-700 shadow-sm ring-1 ring-line'
+                : 'text-slate-500 hover:text-slate-900'
             }"
           >
-            <i data-lucide="moon" class="w-3.5 h-3.5"></i>
-            <span>Dark</span>
+            <i data-lucide="moon" class="w-3.5 h-3.5 ${!isLight ? 'text-brand-600' : ''}"></i>
+            <span class="hidden sm:inline">${darkLabel}</span>
           </button>
         </div>
       `;
@@ -66,20 +116,42 @@
   });
 
   document.addEventListener('DOMContentLoaded', () => {
-    applyTheme(getSavedTheme());
-    document.querySelectorAll('img[data-logo-img]').forEach((img) => {
-      const showFallback = () => {
-        img.style.display = 'none';
-        if (img.nextElementSibling) {
-          img.nextElementSibling.style.display = 'inline';
-        }
-      };
-      img.addEventListener('error', showFallback);
-      if (img.complete && img.naturalWidth === 0) {
-        showFallback();
-      }
-    });
+    applyTheme(getThemePreference());
   });
 
-  window.ThemeManager = { applyTheme, getSavedTheme };
+  window.addEventListener('almaarefa:lang-change', () => {
+    renderThemeSwitchers(getSavedTheme());
+  });
+
+  if (window.matchMedia) {
+    const mediaQuery = window.matchMedia(DARK_MEDIA_QUERY);
+    const onSystemThemeChange = () => {
+      if (getThemePreference() === 'system') {
+        const resolved = resolveTheme('system');
+        document.documentElement.setAttribute('data-theme', resolved);
+        renderThemeSwitchers(resolved);
+        try {
+          window.dispatchEvent(
+            new CustomEvent('almaarefa:theme-change', {
+              detail: { preference: 'system', resolved },
+            })
+          );
+        } catch {
+          // Ignore event dispatch errors
+        }
+      }
+    };
+    if (typeof mediaQuery.addEventListener === 'function') {
+      mediaQuery.addEventListener('change', onSystemThemeChange);
+    } else if (typeof mediaQuery.addListener === 'function') {
+      mediaQuery.addListener(onSystemThemeChange);
+    }
+  }
+
+  window.ThemeManager = {
+    applyTheme,
+    getSavedTheme,
+    getThemePreference,
+    resolveTheme,
+  };
 })();

@@ -3,6 +3,7 @@ import { ZodError } from 'zod';
 import { AppError } from '../utils/errors.js';
 import { ApiErrorResponse } from '../../../shared/types/index.js';
 import { env } from '../config/env.js';
+import { recordSystemEvent } from '../modules/moderation/system-logger.service.js';
 
 export function notFoundHandler(
   req: Request,
@@ -21,11 +22,29 @@ export function notFoundHandler(
 
 export function errorHandler(
   err: any,
-  _req: Request,
+  req: Request,
   res: Response,
   _next: NextFunction
 ): Response {
   if (err instanceof AppError) {
+    if (err.statusCode === 401 || err.statusCode === 403) {
+      const isAuthFailure =
+        err.statusCode === 401 &&
+        (err.code === 'INVALID_CREDENTIALS' || err.code === 'INVALID_OTP');
+      void recordSystemEvent({
+        level: 'WARN',
+        category: isAuthFailure ? 'AUTH' : 'SECURITY',
+        eventType: err.code || (err.statusCode === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN'),
+        statusCode: err.statusCode,
+        method: req.method,
+        path: req.originalUrl,
+        userId: req.user?.userId ?? null,
+        rawIp: req.ip,
+        message: err.message,
+        metadata: { errorCode: err.code },
+      });
+    }
+
     const response: ApiErrorResponse = {
       success: false,
       error: {
@@ -109,6 +128,22 @@ export function errorHandler(
   if (env.nodeEnv !== 'test') {
     console.error('[Unhandled Backend Error]:', err);
   }
+
+  void recordSystemEvent({
+    level: 'ERROR',
+    category: 'API_ERROR',
+    eventType: 'UNHANDLED_EXCEPTION',
+    statusCode: 500,
+    method: req.method,
+    path: req.originalUrl,
+    userId: req.user?.userId ?? null,
+    rawIp: req.ip,
+    message: err?.message || 'An unexpected internal server error occurred.',
+    metadata: {
+      errorName: err?.name || 'Error',
+      pgCode: typeof err?.code === 'string' ? err.code : null,
+    },
+  });
 
   const response: ApiErrorResponse = {
     success: false,

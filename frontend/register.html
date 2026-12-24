@@ -1,129 +1,239 @@
 <!DOCTYPE html>
-<html lang="en" dir="ltr" data-theme="light">
+<html lang="en" dir="ltr" data-theme="light" data-page-title-key="auth.registerPageTitle">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Register — Almaarefa Network</title>
+  <title>Register — ALMAAREFA Network</title>
+  <script>
+    (function () {
+      try {
+        var raw = localStorage.getItem('almaarefa-theme');
+        var theme = raw === 'dark' || raw === 'night'
+          ? 'dark'
+          : raw === 'light' || raw === 'paper' || raw === 'day'
+          ? 'light'
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', theme);
+        var lang = localStorage.getItem('almaarefa-lang') === 'ar' ? 'ar' : 'en';
+        document.documentElement.setAttribute('lang', lang);
+        document.documentElement.setAttribute('dir', lang === 'ar' ? 'rtl' : 'ltr');
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Arabic:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
   <script src="https://cdn.tailwindcss.com"></script>
   <script src="/js/tailwind-config.js"></script>
   <link rel="stylesheet" href="/css/styles.css" />
-  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://unpkg.com/lucide@0.468.0/dist/umd/lucide.min.js"></script>
 </head>
-<body class="min-h-dvh flex flex-col justify-center items-center p-6 bg-surface-0 font-sans antialiased">
+<body class="min-h-dvh grid grid-cols-1 lg:grid-cols-2 bg-surface-0 font-sans antialiased">
 
-  <div class="w-full max-w-md flex justify-between items-center mb-4">
-    <a href="/login.html" class="text-xs font-semibold text-brand-700 hover:underline">← Back to Sign In</a>
-    <div data-theme-switcher></div>
+  <!-- Left Half (50%): University Identity, Geometric Pattern & Glassmorphic Info Cards -->
+  <div class="hidden lg:flex auth-teal-panel text-inverse p-10 xl:p-14 flex-col justify-between">
+    <div class="auth-pattern-overlay" aria-hidden="true"></div>
+
+    <div class="relative z-10 flex items-center justify-between gap-4">
+      <a href="/index.html" class="logo-pill inline-flex items-center px-3.5 py-1.5 shadow-sm">
+        <span data-i18n-skip class="font-bold text-sm tracking-wide text-logo px-1">ALMAAREFA UNIVERSITY</span>
+      </a>
+      <span class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1 rounded-full bg-truewhite/15 border border-truewhite/20 text-inverse">
+        <i data-lucide="mail-check" class="w-3.5 h-3.5 text-gold-300"></i>
+        <span data-i18n="auth.registerBadge">2-Step Email OTP</span>
+      </span>
+    </div>
+
+    <div class="relative z-10 max-w-lg space-y-6 my-auto py-8">
+      <div class="space-y-3">
+        <p data-i18n="auth.registerHeroEyebrow" class="text-xs font-bold uppercase tracking-widest text-gold-300">Join ALMAAREFA Network</p>
+        <h1 data-i18n="auth.registerHeroTitle" class="text-3xl xl:text-4xl font-extrabold leading-tight tracking-tight">
+          Connect with peers across your college and courses.
+        </h1>
+        <p data-i18n="auth.registerHeroDesc" class="text-sm xl:text-base text-inverse/85 leading-relaxed">
+          Verify your university identity in seconds to unlock official course discussions, shared study libraries, student clubs, and campus events.
+        </p>
+      </div>
+
+      <!-- Floating Glassmorphic Info Cards -->
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5 pt-2">
+        <div class="glass-info-card rounded-2xl p-4 space-y-1.5">
+          <div class="flex items-center gap-2 text-xs font-bold text-gold-300">
+            <i data-lucide="award" class="w-4 h-4"></i>
+            <span data-i18n="auth.registerCard1Title">Verified Academic Badge</span>
+          </div>
+          <p data-i18n="auth.registerCard1Body" class="text-xs text-inverse/80 leading-relaxed">
+            Every student receives an academic gold verified badge upon OTP confirmation.
+          </p>
+        </div>
+
+        <div class="glass-info-card rounded-2xl p-4 space-y-1.5">
+          <div class="flex items-center gap-2 text-xs font-bold text-cyan-200">
+            <i data-lucide="book-open" class="w-4 h-4"></i>
+            <span data-i18n="auth.registerCard2Title">All 14 Majors Supported</span>
+          </div>
+          <p data-i18n="auth.registerCard2Body" class="text-xs text-inverse/80 leading-relaxed">
+            Tailored across Medicine, Pharmacy, Applied Sciences, Engineering &amp; Business.
+          </p>
+        </div>
+
+        <div class="glass-info-card rounded-2xl p-4 space-y-1.5 sm:col-span-2">
+          <div class="flex items-center gap-2 text-xs font-bold text-inverse">
+            <i data-lucide="shield-check" class="w-4 h-4 text-emerald-300"></i>
+            <span data-i18n="auth.registerCard3Title">Safe, Moderated Academic Space</span>
+          </div>
+          <p data-i18n="auth.registerCard3Body" class="text-xs text-inverse/80 leading-relaxed">
+            Zero outside spam. Course materials, club announcements, and live rooms stay focused on student success.
+          </p>
+        </div>
+      </div>
+    </div>
+
+    <div class="relative z-10 pt-6 border-t border-truewhite/15 flex items-center justify-between text-xs text-inverse/75">
+      <span class="flex items-center gap-1.5">
+        <i data-lucide="shield-check" class="w-3.5 h-3.5 text-emerald-300"></i>
+        <span data-i18n="auth.registerFooterLeft">Exclusive @student.um.edu.sa Verification</span>
+      </span>
+      <span data-i18n="auth.universityName">Almaarefa University</span>
+    </div>
   </div>
 
-  <div class="w-full max-w-md bg-surface-1 rounded-2xl border border-line shadow-sm p-6 sm:p-8">
-    <div id="register-header">
-      <h1 class="text-2xl font-bold text-slate-900">Create Student Account</h1>
-      <p class="text-sm text-slate-500 mt-1 mb-6">Join the verified Almaarefa University campus network</p>
+  <!-- Right Half (50%): Registration & OTP Form -->
+  <div class="flex flex-col justify-center items-center p-6 sm:p-10 lg:p-12">
+    <div class="w-full max-w-md flex justify-between items-center mb-5 gap-3">
+      <div class="flex items-center gap-3">
+        <a href="/index.html" class="lg:hidden logo-pill inline-flex items-center px-2.5 py-1">
+          <span data-i18n-skip class="font-bold text-xs tracking-wide text-logo px-1">ALMAAREFA</span>
+        </a>
+        <a href="/login.html" data-i18n="auth.backToSignIn" class="text-xs font-semibold text-brand-700 hover:underline">← Back to Sign In</a>
+      </div>
+      <div class="flex items-center gap-2">
+        <div data-lang-switcher></div>
+        <div data-theme-switcher></div>
+      </div>
     </div>
 
-    <div id="otp-header" class="hidden">
-      <div class="w-11 h-11 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center mb-3 border border-line">
-        <i data-lucide="mail-check" class="w-5 h-5"></i>
-      </div>
-      <h1 class="text-2xl font-bold text-slate-900">Verify Your Email</h1>
-      <p class="text-sm text-slate-500 mt-1 mb-6">
-        Enter the verification code sent to <strong id="otp-target-email" class="text-slate-800"></strong>
-      </p>
-    </div>
-
-    <div id="reg-success" role="status" class="hidden mb-4 p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs"></div>
-    <div id="reg-error" role="alert" class="hidden mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs"></div>
-
-    <!-- Step 1: Registration Form -->
-    <form id="register-form" class="space-y-4" novalidate>
-      <div>
-        <label for="fullName" class="block text-xs font-semibold text-slate-700 mb-1">Full Name</label>
-        <input id="fullName" type="text" autocomplete="name" placeholder="Turki Al-Harbi" required class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors" />
+    <div class="w-full max-w-md campus-card bg-surface-1 rounded-2xl border border-line shadow-sm p-6 sm:p-8">
+      <div id="register-header">
+        <h2 data-i18n="auth.createStudentAccount" class="text-2xl font-bold text-slate-900">Create Student Account</h2>
+        <p data-i18n="auth.registerSubtitle" class="text-sm text-slate-500 mt-1 mb-6">Join the verified Almaarefa University campus network</p>
       </div>
 
-      <div>
-        <label for="studentId" class="block text-xs font-semibold text-slate-700 mb-1">Student ID</label>
-        <input id="studentId" type="text" inputmode="numeric" placeholder="Enter your Student ID" required class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors" />
-      </div>
-
-      <div>
-        <div class="flex items-center justify-between mb-1">
-          <label for="departmentId" class="block text-xs font-semibold text-slate-700">Academic Department</label>
-          <button type="button" id="retry-depts-btn" class="hidden text-[11px] font-semibold text-brand-700 hover:underline cursor-pointer">Retry</button>
+      <div id="otp-header" class="hidden">
+        <div class="w-11 h-11 rounded-xl bg-brand-50 text-brand-700 flex items-center justify-center mb-3 border border-line">
+          <i data-lucide="mail-check" class="w-5 h-5"></i>
         </div>
-        <select id="departmentId" disabled class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors disabled:opacity-60">
-          <option value="">Loading departments…</option>
-        </select>
+        <h2 data-i18n="auth.verifyEmailHeading" class="text-2xl font-bold text-slate-900">Verify Your Email</h2>
+        <p class="text-sm text-slate-500 mt-1 mb-6">
+          <span data-i18n="auth.registerOtpSubtitle">Enter the verification code sent to</span> <strong id="otp-target-email" dir="ltr" class="text-slate-800"></strong>
+        </p>
       </div>
 
-      <div>
-        <label for="universityEmail" class="block text-xs font-semibold text-slate-700 mb-1">University Email (@student.um.edu.sa)</label>
-        <input id="universityEmail" type="email" autocomplete="email" placeholder="s123456@student.um.edu.sa" required class="w-full px-3.5 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors" />
-      </div>
+      <div id="reg-success" role="status" class="hidden mb-4 p-3.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs"></div>
+      <div id="reg-error" role="alert" class="hidden mb-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs"></div>
 
-      <div>
-        <label for="password" class="block text-xs font-semibold text-slate-700 mb-1">Password (min 8 chars, letter + number)</label>
-        <div class="relative">
-          <input id="password" type="password" autocomplete="new-password" placeholder="••••••••••••" required class="w-full ps-3.5 pe-11 py-2 text-sm rounded-lg border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors" />
-          <button
-            type="button"
-            data-password-toggle="password"
-            aria-label="Show password"
-            aria-pressed="false"
-            title="Show password"
-            class="absolute end-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-md text-slate-500 hover:text-slate-800 hover:bg-surface-1 transition-colors cursor-pointer"
-          >
-            <i data-lucide="eye" class="w-4 h-4"></i>
+      <!-- Step 1: Registration Form -->
+      <form id="register-form" class="space-y-4" novalidate>
+        <div>
+          <label for="fullName" data-i18n="auth.fullNameLabel" class="block text-xs font-semibold text-slate-700 mb-1.5">Full Name</label>
+          <input id="fullName" type="text" autocomplete="name" data-i18n-placeholder="auth.fullNamePlaceholder" placeholder="Turki Al-Harbi" required class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors" />
+        </div>
+
+        <div>
+          <label for="studentId" data-i18n="auth.studentIdLabel" class="block text-xs font-semibold text-slate-700 mb-1.5">Student ID</label>
+          <input id="studentId" type="text" dir="ltr" inputmode="numeric" data-i18n-placeholder="auth.studentIdPlaceholder" placeholder="Enter your Student ID" required class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors" />
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between mb-1.5">
+            <label for="departmentId" data-i18n="auth.academicMajorLabel" class="block text-xs font-semibold text-slate-700">Academic Major</label>
+            <button type="button" id="retry-depts-btn" data-i18n="auth.retryBtn" class="hidden text-[11px] font-semibold text-brand-700 hover:underline cursor-pointer">Retry</button>
+          </div>
+          <select id="departmentId" disabled class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors disabled:opacity-60">
+            <option value="" data-i18n="auth.loadingMajors">Loading academic majors…</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="universityEmail" data-i18n="auth.registerEmailLabel" class="block text-xs font-semibold text-slate-700 mb-1.5">University Email (@student.um.edu.sa)</label>
+          <input id="universityEmail" type="email" dir="ltr" autocomplete="email" placeholder="s123456@student.um.edu.sa" required class="w-full px-3.5 py-2.5 text-sm rounded-xl border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors" />
+        </div>
+
+        <div>
+          <label for="password" data-i18n="auth.registerPasswordLabel" class="block text-xs font-semibold text-slate-700 mb-1.5">Password (min 8 chars, letter + number)</label>
+          <div class="relative">
+            <input id="password" type="password" autocomplete="new-password" placeholder="••••••••••••" required class="w-full ps-3.5 pe-11 py-2.5 text-sm rounded-xl border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors" />
+            <button
+              type="button"
+              data-password-toggle="password"
+              aria-label="Show password"
+              aria-pressed="false"
+              title="Show password"
+              class="absolute end-1.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-surface-1 transition-colors cursor-pointer"
+            >
+              <i data-lucide="eye" class="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+
+        <button id="register-submit-btn" type="submit" class="w-full py-2.5 px-4 rounded-xl bg-brand-700 hover:bg-brand-800 disabled:opacity-60 disabled:cursor-not-allowed text-inverse font-semibold text-sm shadow-sm cursor-pointer transition-colors">
+          <span id="register-btn-label" data-i18n="auth.sendVerificationCode">Send Verification Code</span>
+        </button>
+      </form>
+
+      <!-- Step 2: Email OTP Verification -->
+      <form id="otp-form" class="hidden space-y-4" novalidate>
+        <div id="dev-otp-hint" class="hidden p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900 text-xs"></div>
+
+        <div>
+          <label for="otpCode" data-i18n="auth.otpLabel" class="block text-xs font-semibold text-slate-700 mb-1.5">6-Digit Verification Code</label>
+          <input
+            id="otpCode"
+            type="text"
+            dir="ltr"
+            inputmode="numeric"
+            autocomplete="one-time-code"
+            maxlength="10"
+            placeholder="123456"
+            required
+            class="w-full px-3.5 py-2.5 text-base tracking-[0.35em] text-center font-bold rounded-xl border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors"
+          />
+        </div>
+
+        <button id="verify-otp-btn" type="submit" class="w-full py-2.5 px-4 rounded-xl bg-brand-700 hover:bg-brand-800 disabled:opacity-60 disabled:cursor-not-allowed text-inverse font-semibold text-sm shadow-sm cursor-pointer transition-colors">
+          <span id="verify-otp-label" data-i18n="auth.verifyAndAccessCampus">Verify &amp; Access Campus</span>
+        </button>
+
+        <div class="flex items-center justify-between pt-2 text-xs text-slate-600">
+          <button type="button" id="resend-otp-btn" data-i18n="auth.resendCode" class="font-semibold text-brand-700 hover:underline disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
+            Resend code
+          </button>
+          <button type="button" id="change-email-btn" data-i18n="auth.useDifferentEmail" class="text-slate-500 hover:text-slate-800 hover:underline cursor-pointer">
+            Use a different email
           </button>
         </div>
-      </div>
-
-      <button id="register-submit-btn" type="submit" class="w-full py-2.5 px-4 rounded-lg bg-brand-700 hover:bg-brand-800 disabled:opacity-60 disabled:cursor-not-allowed text-inverse font-semibold text-sm shadow-sm cursor-pointer transition-colors">
-        <span id="register-btn-label">Send Verification Code</span>
-      </button>
-    </form>
-
-    <!-- Step 2: Email OTP Verification -->
-    <form id="otp-form" class="hidden space-y-4" novalidate>
-      <div id="dev-otp-hint" class="hidden p-3 rounded-lg bg-blue-50 border border-blue-200 text-blue-900 text-xs"></div>
-
-      <div>
-        <label for="otpCode" class="block text-xs font-semibold text-slate-700 mb-1">6-Digit Verification Code</label>
-        <input
-          id="otpCode"
-          type="text"
-          inputmode="numeric"
-          autocomplete="one-time-code"
-          maxlength="10"
-          placeholder="123456"
-          required
-          class="w-full px-3.5 py-2.5 text-base tracking-[0.35em] text-center font-bold rounded-lg border border-line bg-surface-2 focus:bg-surface-1 outline-none focus:border-brand-600 transition-colors"
-        />
-      </div>
-
-      <button id="verify-otp-btn" type="submit" class="w-full py-2.5 px-4 rounded-lg bg-brand-700 hover:bg-brand-800 disabled:opacity-60 disabled:cursor-not-allowed text-inverse font-semibold text-sm shadow-sm cursor-pointer transition-colors">
-        <span id="verify-otp-label">Verify &amp; Access Campus</span>
-      </button>
-
-      <div class="flex items-center justify-between pt-2 text-xs text-slate-600">
-        <button type="button" id="resend-otp-btn" class="font-semibold text-brand-700 hover:underline disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer">
-          Resend code
-        </button>
-        <button type="button" id="change-email-btn" class="text-slate-500 hover:text-slate-800 hover:underline cursor-pointer">
-          Use a different email
-        </button>
-      </div>
-    </form>
+      </form>
+    </div>
   </div>
 
   <script src="/js/config.js"></script>
+  <script src="/js/i18n/i18n.js"></script>
+  <script src="/js/i18n/common.js"></script>
+  <script src="/js/i18n/auth.js"></script>
+  <script src="/js/i18n/support.js"></script>
   <script src="/js/utils/validators.js"></script>
   <script src="/js/utils/password-toggle.js"></script>
   <script src="/js/services/api.js"></script>
   <script src="/js/services/auth.service.js"></script>
   <script src="/js/services/data.service.js"></script>
   <script src="/js/components/theme.js"></script>
+  <script src="/js/components/user-avatar.js"></script>
   <script src="/js/register.js"></script>
+  <script
+    src="/js/components/support-widget.js"
+    data-context="register"
+    data-title="Registration Help"
+    data-subtitle="Quick guide for creating your account"
+  ></script>
 </body>
 </html>

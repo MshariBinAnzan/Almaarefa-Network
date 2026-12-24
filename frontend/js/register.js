@@ -20,8 +20,12 @@
 
   window.AuthService.redirectIfAuthenticated();
 
+  const t = (k, p) => (window.I18n ? window.I18n.t(k, p) : k);
+
   let pendingEmail = '';
   let resendTimer = null;
+  let cachedDepartments = [];
+  let lastDevCode = null;
 
   function showError(msg) {
     if (!errBox) return;
@@ -45,14 +49,18 @@
   function setSubmitting(loading) {
     if (submitBtn) submitBtn.disabled = loading;
     if (btnLabel) {
-      btnLabel.textContent = loading ? 'Sending Verification Code…' : 'Send Verification Code';
+      btnLabel.textContent = loading
+        ? t('auth.sendingVerificationCode')
+        : t('auth.sendVerificationCode');
     }
   }
 
   function setVerifyingOtp(loading) {
     if (verifyOtpBtn) verifyOtpBtn.disabled = loading;
     if (verifyOtpLabel) {
-      verifyOtpLabel.textContent = loading ? 'Verifying Code…' : 'Verify & Access Campus';
+      verifyOtpLabel.textContent = loading
+        ? t('auth.verifyingCode')
+        : t('auth.verifyAndAccessCampus');
     }
   }
 
@@ -61,24 +69,25 @@
     if (resendTimer) clearInterval(resendTimer);
     let left = seconds;
     resendOtpBtn.disabled = true;
-    resendOtpBtn.textContent = `Resend code (${left}s)`;
+    resendOtpBtn.textContent = t('auth.resendCodeCooldown', { seconds: left });
     resendTimer = setInterval(() => {
       left -= 1;
       if (left <= 0) {
         clearInterval(resendTimer);
         resendTimer = null;
         resendOtpBtn.disabled = false;
-        resendOtpBtn.textContent = 'Resend code';
+        resendOtpBtn.textContent = t('auth.resendCode');
       } else {
-        resendOtpBtn.textContent = `Resend code (${left}s)`;
+        resendOtpBtn.textContent = t('auth.resendCodeCooldown', { seconds: left });
       }
     }, 1000);
   }
 
   function updateDevOtpHint(devCode) {
+    lastDevCode = devCode || null;
     if (!devOtpHint) return;
     if (devCode) {
-      devOtpHint.innerHTML = `<strong>Local Dev Mode OTP:</strong> Use code <code class="font-mono font-bold px-1.5 py-0.5 rounded bg-surface-1 border border-blue-200">${window.Validators.escapeHtml(devCode)}</code> to verify.`;
+      devOtpHint.innerHTML = `<strong>${t('auth.localDevOtpLabel')}</strong> ${t('auth.localDevUseOtpPrefix')} <code class="font-mono font-bold px-1.5 py-0.5 rounded bg-surface-1 border border-blue-200">${window.Validators.escapeHtml(devCode)}</code> ${t('auth.localDevUseOtpSuffix')}`;
       devOtpHint.classList.remove('hidden');
     } else {
       devOtpHint.classList.add('hidden');
@@ -94,7 +103,7 @@
     otpHeader?.classList.remove('hidden');
     otpForm?.classList.remove('hidden');
     updateDevOtpHint(devCode);
-    showSuccess('A verification OTP has been sent to your @student.um.edu.sa email.');
+    showSuccess(t('auth.otpSentSuccess'));
     startResendCooldown(30);
     if (window.lucide) window.lucide.createIcons();
     otpInput?.focus();
@@ -113,31 +122,52 @@
     setSubmitting(false);
   }
 
+  function renderDepartmentSelect() {
+    if (!deptSelect || !cachedDepartments.length) return;
+    const prevValue = deptSelect.value || '';
+    const placeholderOpt = `<option value="" disabled ${prevValue ? '' : 'selected'}>${window.Validators.escapeHtml(t('auth.selectMajorPlaceholder'))}</option>`;
+    if (window.UserAvatar && typeof window.UserAvatar.renderMajorOptions === 'function') {
+      deptSelect.innerHTML =
+        placeholderOpt +
+        window.UserAvatar.renderMajorOptions(cachedDepartments, prevValue);
+    } else {
+      deptSelect.innerHTML =
+        placeholderOpt +
+        cachedDepartments
+          .map((d) => {
+            const name = window.I18n ? window.I18n.translateDepartment(d) : d.name;
+            return `<option value="${window.Validators.escapeHtml(d.departmentId)}" ${String(prevValue) === String(d.departmentId) ? 'selected' : ''}>${window.Validators.escapeHtml(name)}</option>`;
+          })
+          .join('');
+    }
+    deptSelect.disabled = false;
+  }
+
   async function loadDepartments() {
     if (!deptSelect) return;
     deptSelect.disabled = true;
-    deptSelect.innerHTML = '<option value="">Loading departments…</option>';
+    deptSelect.innerHTML = `<option value="">${window.Validators.escapeHtml(t('auth.loadingDepartments'))}</option>`;
     retryDeptsBtn?.classList.add('hidden');
 
     try {
       const departments = await window.DataService.getDepartments();
       if (!departments.length) {
-        deptSelect.innerHTML = '<option value="">No departments available</option>';
+        deptSelect.innerHTML = `<option value="">${window.Validators.escapeHtml(t('auth.noDepartmentsAvailable'))}</option>`;
         return;
       }
-      deptSelect.innerHTML = departments
-        .map(
-          (d) =>
-            `<option value="${window.Validators.escapeHtml(d.departmentId)}">${window.Validators.escapeHtml(d.name)} (${window.Validators.escapeHtml(d.code)})</option>`
-        )
-        .join('');
-      deptSelect.disabled = false;
+      cachedDepartments = departments;
+      renderDepartmentSelect();
     } catch (err) {
-      deptSelect.innerHTML = '<option value="">Failed to load departments</option>';
+      deptSelect.innerHTML = `<option value="">${window.Validators.escapeHtml(t('auth.failedLoadDepartments'))}</option>`;
       retryDeptsBtn?.classList.remove('hidden');
-      showError(err?.message || 'Unable to load academic departments from server.');
+      showError(err?.message || t('auth.unableLoadDepartments'));
     }
   }
+
+  window.addEventListener('almaarefa:lang-change', () => {
+    renderDepartmentSelect();
+    if (lastDevCode) updateDevOtpHint(lastDevCode);
+  });
 
   retryDeptsBtn?.addEventListener('click', () => {
     clearMessages();
@@ -156,11 +186,11 @@
     try {
       const res = await window.AuthService.resendOtp({ universityEmail: pendingEmail });
       updateDevOtpHint(res?.devOtpCode);
-      showSuccess('A new verification OTP has been sent to your university email.');
+      showSuccess(t('auth.newOtpSentSuccess'));
       startResendCooldown(30);
     } catch (err) {
       resendOtpBtn.disabled = false;
-      showError(err?.message || 'Unable to resend verification code.');
+      showError(err?.message || t('auth.unableResendCode'));
     }
   });
 
@@ -175,9 +205,9 @@
     const password = document.getElementById('password').value;
 
     const err =
-      (!fullName || fullName.length < 2 ? 'Full name must be at least 2 characters.' : null) ||
+      (!fullName || fullName.length < 2 ? t('auth.fullNameMinErr') : null) ||
       window.Validators.validateStudentId(studentId) ||
-      (!departmentId ? 'Please select your academic department.' : null) ||
+      (!departmentId ? t('auth.selectDepartmentErr') : null) ||
       window.Validators.validateUniversityEmail(universityEmail) ||
       window.Validators.validatePassword(password);
 
@@ -202,11 +232,11 @@
         return;
       }
 
-      showSuccess('Account verified! Redirecting to campus dashboard…');
+      showSuccess(t('auth.accountVerifiedRedirect'));
       window.location.href = '/index.html';
     } catch (apiErr) {
       const firstDetail = Array.isArray(apiErr?.details) && apiErr.details[0]?.issue;
-      showError(firstDetail || apiErr?.message || 'Registration failed. Please try again.');
+      showError(firstDetail || apiErr?.message || t('auth.registrationFailed'));
       setSubmitting(false);
     }
   });
@@ -217,7 +247,7 @@
 
     const token = (otpInput?.value || '').trim();
     if (!token || token.length < 4) {
-      showError('Please enter the verification code sent to your email.');
+      showError(t('auth.enterOtpError'));
       otpInput?.focus();
       return;
     }
@@ -228,10 +258,10 @@
         universityEmail: pendingEmail,
         token,
       });
-      showSuccess('Email verified! Entering Almaarefa Network…');
+      showSuccess(t('auth.emailVerifiedEntering'));
       window.location.href = '/index.html';
     } catch (err) {
-      showError(err?.message || 'Invalid or expired verification code.');
+      showError(err?.message || t('auth.invalidOtpError'));
       setVerifyingOtp(false);
     }
   });

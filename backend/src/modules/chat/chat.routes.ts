@@ -6,9 +6,15 @@ import { EventEmitter } from 'events';
 import { z } from 'zod';
 import { db } from '../../config/db.js';
 import { env } from '../../config/env.js';
-import { authenticate } from '../../middlewares/auth.js';
+import {
+  authenticate,
+  authorize,
+  requireCanWrite,
+} from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
 import {
+  BadRequestError,
+  ConflictError,
   ForbiddenError,
   NotFoundError,
   ValidationError,
@@ -20,21 +26,41 @@ import {
   sendSuccess,
 } from '../../utils/response.js';
 import { isActiveClubMemberOrAdmin } from '../uploads/uploads.routes.js';
+import { evaluateWatchlistText } from '../moderation/watchlist.service.js';
+import { safeHttpUrlSchema } from '../../utils/url.js';
 
 const router = Router();
 const chatBus = new EventEmitter();
 chatBus.setMaxListeners(0);
 
+export function disconnectUserFromChats(userId: string) {
+  chatBus.emit(`force-disconnect:${userId}`);
+}
+
+export function broadcastChatMessageDeleted(
+  dbRoomType: 'COURSE' | 'CLUB',
+  roomId: string,
+  messageId: string
+) {
+  chatBus.emit(`${dbRoomType}:${roomId}:deleted`, { messageId });
+}
+
 const uuidSchema = z.string().uuid('Room ID must be a valid UUID');
 
 const chatAttachmentSchema = z.object({
   type: z.enum(['IMAGE', 'DOCUMENT']),
-  url: z.string().url('Attachment URL must be a valid URL').max(1000),
+  url: safeHttpUrlSchema('Attachment URL must be a valid HTTP or HTTPS URL', 1000),
   name: z.string().trim().min(1).max(255),
   mimeType: z.string().trim().max(150).optional(),
   sizeBytes: z.number().int().nonnegative().optional(),
   uploadId: z.string().uuid().optional(),
 });
+
+const adminDeleteChatMessageSchema = z
+  .object({
+    reason: z.string().trim().min(2).max(500).optional(),
+  })
+  .default({});
 
 const sendMessageSchema = z
   .object({
@@ -259,7 +285,11 @@ router.get(
         "f.source = 'CHAT'",
         "f.visibility = 'CLUB_PRIVATE'",
         'cm.message_id IS NOT NULL',
+        'cm.is_deleted = FALSE',
       ];
+      if (req.user!.role !== 'ADMIN') {
+        conditions.push('cm.is_quarantined = FALSE');
+      }
       const params: unknown[] = [clubId];
 
       if (type === 'pdf') {
@@ -381,6 +411,9 @@ router.get(
         req.user!.role
       );
 
+      const quarantineFilter =
+        req.user!.role === 'ADMIN' ? '' : 'AND m.is_quarantined = FALSE';
+
       const listRes = await db.query<{
         message_id: string;
         room_type: DbRoomType;
@@ -395,17 +428,20 @@ router.get(
         department_code: string | null;
         role: string;
       }>(
-        `SELECT m.message_id, m.room_type, m.room_id, m.sender_id, m.content,
-                m.attachments, m.created_at,
-                pr.full_name, pr.username, pr.avatar_url,
-                d.code AS department_code, u.role
-         FROM chat_messages m
-         INNER JOIN users u ON u.user_id = m.sender_id
-         INNER JOIN profiles pr ON pr.user_id = m.sender_id
-         LEFT JOIN departments d ON d.department_id = pr.department_id
-         WHERE m.room_type = $1 AND m.room_id = $2
-         ORDER BY m.created_at ASC
-         LIMIT 200`,
+        `SELECT * FROM (
+           SELECT m.message_id, m.room_type, m.room_id, m.sender_id, m.content,
+                  m.attachments, m.created_at,
+                  pr.full_name, pr.username, pr.avatar_url,
+                  d.code AS department_code, u.role
+           FROM chat_messages m
+           INNER JOIN users u ON u.user_id = m.sender_id
+           INNER JOIN profiles pr ON pr.user_id = m.sender_id
+           LEFT JOIN departments d ON d.department_id = pr.department_id
+           WHERE m.room_type = $1 AND m.room_id = $2 AND m.is_deleted = FALSE ${quarantineFilter}
+           ORDER BY m.created_at DESC
+           LIMIT 200
+         ) recent
+         ORDER BY recent.created_at ASC`,
         [dbRoomType, roomId]
       );
 
@@ -447,6 +483,7 @@ router.get(
 router.post(
   '/:roomType/:roomId/messages',
   authenticate,
+  requireCanWrite,
   validate({ body: sendMessageSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -492,12 +529,13 @@ router.post(
             if (resolvedUploadId) {
               return db.query<{
                 upload_id: string;
+                user_id: string;
                 category: string;
                 stored_name: string;
                 club_id: string | null;
                 visibility: 'PUBLIC' | 'CLUB_PRIVATE';
               }>(
-                `SELECT upload_id, category, stored_name, club_id, visibility
+                `SELECT upload_id, user_id, category, stored_name, club_id, visibility
                  FROM upload_tickets
                  WHERE upload_id = $1`,
                 [resolvedUploadId]
@@ -505,12 +543,13 @@ router.post(
             }
             return db.query<{
               upload_id: string;
+              user_id: string;
               category: string;
               stored_name: string;
               club_id: string | null;
               visibility: 'PUBLIC' | 'CLUB_PRIVATE';
             }>(
-              `SELECT upload_id, category, stored_name, club_id, visibility
+              `SELECT upload_id, user_id, category, stored_name, club_id, visibility
                FROM upload_tickets
                WHERE public_url = $1
                ORDER BY created_at DESC
@@ -521,6 +560,28 @@ router.post(
 
           if (ticketLookup.rowCount > 0) {
             const tk = ticketLookup.rows[0];
+            if (tk.user_id !== userId && req.user!.role !== 'ADMIN') {
+              throw new ForbiddenError(
+                'You cannot attach an upload owned by another user.',
+                'UPLOAD_FORBIDDEN'
+              );
+            }
+            if (tk.club_id && tk.club_id !== roomId) {
+              throw new ForbiddenError(
+                'This file belongs to a different club.',
+                'CLUB_FILE_FORBIDDEN'
+              );
+            }
+            if (
+              tk.visibility === 'PUBLIC' &&
+              tk.category !== 'club_chat' &&
+              tk.category !== 'attachment'
+            ) {
+              throw new ForbiddenError(
+                'This upload category cannot be attached to private club chat.',
+                'CLUB_FILE_FORBIDDEN'
+              );
+            }
             resolvedUploadId = tk.upload_id;
             if (tk.visibility !== 'CLUB_PRIVATE' || tk.club_id !== roomId) {
               const privatePath = `club_chat/${roomId}/${path.basename(tk.stored_name)}`;
@@ -633,7 +694,19 @@ router.post(
         createdAt: new Date(m.created_at).toISOString(),
       };
 
-      chatBus.emit(`${dbRoomType}:${roomId}`, formatted);
+      const watchRes = await evaluateWatchlistText({
+        content,
+        targetType: 'CHAT',
+        authorId: userId,
+        authorRole: req.user!.role,
+        messageId: m.message_id,
+        roomType: dbRoomType,
+        roomId,
+      });
+
+      if (!watchRes.quarantined) {
+        chatBus.emit(`${dbRoomType}:${roomId}`, formatted);
+      }
 
       return sendCreated(res, formatted, 'Message sent.');
     } catch (err) {
@@ -665,23 +738,260 @@ router.get(
       res.flushHeaders?.();
 
       const channel = `${dbRoomType}:${roomId}`;
+      const deleteChannel = `${dbRoomType}:${roomId}:deleted`;
+      const kickChannel = `force-disconnect:${userId}`;
+
       const onMessage = (msg: unknown) => {
         res.write(`event: message\ndata: ${JSON.stringify(msg)}\n\n`);
+      };
+      const onDeleted = (payload: unknown) => {
+        res.write(`event: message_deleted\ndata: ${JSON.stringify(payload)}\n\n`);
+      };
+      const onKick = () => {
+        res.write(
+          `event: force_disconnect\ndata: ${JSON.stringify({ reason: 'Account status updated' })}\n\n`
+        );
+        cleanup();
+        res.end();
       };
 
       res.write(
         `event: connected\ndata: ${JSON.stringify({ roomType, roomId })}\n\n`
       );
       chatBus.on(channel, onMessage);
+      chatBus.on(deleteChannel, onDeleted);
+      chatBus.on(kickChannel, onKick);
 
       const heartbeat = setInterval(() => {
         res.write(': heartbeat\n\n');
       }, 25000);
 
-      req.on('close', () => {
+      const cleanup = () => {
         clearInterval(heartbeat);
         chatBus.off(channel, onMessage);
+        chatBus.off(deleteChannel, onDeleted);
+        chatBus.off(kickChannel, onKick);
+      };
+
+      req.on('close', cleanup);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+const reportChatMessageSchema = z.object({
+  reason: z.string().trim().min(2, 'Reason is required').max(150),
+  description: z.string().trim().max(2000).optional().nullable(),
+});
+
+// POST /api/v1/chats/:roomType/:roomId/messages/:messageId/report
+router.post(
+  '/:roomType/:roomId/messages/:messageId/report',
+  authenticate,
+  validate({ body: reportChatMessageSchema }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { roomType, dbRoomType, roomId } = parseRoomParams(req);
+      const userId = req.user!.userId;
+      const parsedMessageId = z
+        .string()
+        .uuid('messageId must be a valid UUID')
+        .safeParse(req.params.messageId);
+      if (!parsedMessageId.success) {
+        throw new ValidationError('Invalid messageId parameter.', [
+          { field: 'messageId', issue: 'messageId must be a valid UUID' },
+        ]);
+      }
+      const messageId = parsedMessageId.data;
+
+      await verifyRoomAccess(
+        roomType,
+        dbRoomType,
+        roomId,
+        userId,
+        req.user!.role
+      );
+
+      const msgRes = await db.query<{
+        message_id: string;
+        sender_id: string;
+        is_deleted: boolean;
+      }>(
+        `SELECT message_id, sender_id, is_deleted
+         FROM chat_messages
+         WHERE message_id = $1 AND room_type = $2 AND room_id = $3`,
+        [messageId, dbRoomType, roomId]
+      );
+
+      if (msgRes.rowCount === 0 || msgRes.rows[0].is_deleted) {
+        throw new NotFoundError('Chat message not found.');
+      }
+
+      const targetMsg = msgRes.rows[0];
+      if (targetMsg.sender_id === userId) {
+        throw new BadRequestError('You cannot report your own chat message.');
+      }
+
+      const dupCheck = await db.query(
+        `SELECT report_id FROM chat_reports
+         WHERE message_id = $1 AND reported_by = $2 AND status = 'PENDING'`,
+        [messageId, userId]
+      );
+      if (dupCheck.rowCount > 0) {
+        throw new ConflictError(
+          'You have already reported this message and it is pending moderator review.'
+        );
+      }
+
+      const { reason, description } = req.body;
+      const inserted = await db.query<{
+        report_id: string;
+        message_id: string;
+        status: string;
+        reported_at: Date | string;
+      }>(
+        `INSERT INTO chat_reports (
+           message_id, room_type, room_id, reported_by, offender_id, reason, description, status
+         ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDING')
+         RETURNING report_id, message_id, status, reported_at`,
+        [
+          messageId,
+          dbRoomType,
+          roomId,
+          userId,
+          targetMsg.sender_id,
+          reason,
+          description ?? null,
+        ]
+      );
+
+      const r = inserted.rows[0];
+
+      // Auto-quarantine message if >= 3 unique reporters flag it
+      const repCountRes = await db.runAsSystem(() =>
+        db.query<{ count: string }>(
+          `SELECT COUNT(DISTINCT reported_by)::text AS count
+           FROM chat_reports
+           WHERE message_id = $1 AND status = 'PENDING'`,
+          [messageId]
+        )
+      );
+      let autoQuarantined = false;
+      if (Number(repCountRes.rows[0]?.count ?? 0) >= 3) {
+        const qRes = await db.runAsSystem(() =>
+          db.query(
+            `UPDATE chat_messages
+             SET is_quarantined = TRUE,
+                 quarantined_at = CURRENT_TIMESTAMP
+             WHERE message_id = $1 AND is_quarantined = FALSE AND is_deleted = FALSE`,
+            [messageId]
+          )
+        );
+        if (qRes.rowCount > 0) {
+          autoQuarantined = true;
+          broadcastChatMessageDeleted(dbRoomType, roomId, messageId);
+        }
+      }
+
+      return sendCreated(
+        res,
+        {
+          reportId: r.report_id,
+          messageId: r.message_id,
+          roomType,
+          roomId,
+          reason,
+          description: description ?? null,
+          status: r.status,
+          autoQuarantined,
+          reportedAt: new Date(r.reported_at).toISOString(),
+        },
+        'Chat message reported to campus moderators.'
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// DELETE /api/v1/chats/:roomType/:roomId/messages/:messageId (Admin inline delete)
+router.delete(
+  '/:roomType/:roomId/messages/:messageId',
+  authenticate,
+  authorize('ADMIN'),
+  validate({ body: adminDeleteChatMessageSchema }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { roomType, dbRoomType, roomId } = parseRoomParams(req);
+      const adminId = req.user!.userId;
+      const parsedMessageId = z
+        .string()
+        .uuid('messageId must be a valid UUID')
+        .safeParse(req.params.messageId);
+      if (!parsedMessageId.success) {
+        throw new ValidationError('Invalid messageId parameter.', [
+          { field: 'messageId', issue: 'messageId must be a valid UUID' },
+        ]);
+      }
+      const messageId = parsedMessageId.data;
+      const reason =
+        (req.body?.reason || '').trim() ||
+        'Deleted by campus administrator from live chat';
+
+      const msgRes = await db.query<{
+        message_id: string;
+        sender_id: string;
+        is_deleted: boolean;
+      }>(
+        `SELECT message_id, sender_id, is_deleted
+         FROM chat_messages
+         WHERE message_id = $1 AND room_type = $2 AND room_id = $3`,
+        [messageId, dbRoomType, roomId]
+      );
+
+      if (msgRes.rowCount === 0 || msgRes.rows[0].is_deleted) {
+        throw new NotFoundError('Chat message not found.');
+      }
+
+      await db.runAsSystem(async () => {
+        await db.query(
+          `UPDATE chat_messages
+           SET is_deleted = TRUE,
+               is_quarantined = FALSE,
+               deleted_at = CURRENT_TIMESTAMP,
+               deleted_by = $2
+           WHERE message_id = $1`,
+          [messageId, adminId]
+        );
+
+        await db.query(
+          `UPDATE chat_reports
+           SET status = 'RESOLVED',
+               reviewed_by = $1,
+               reviewed_at = CURRENT_TIMESTAMP,
+               resolution_action = 'DELETE_MESSAGE',
+               review_note = $2
+           WHERE message_id = $3 AND status = 'PENDING'`,
+          [adminId, reason, messageId]
+        );
+
+        await db.query(
+          `INSERT INTO admin_audit_logs (
+             admin_id, action_type, target_type, target_id, action_details
+           ) VALUES ($1, 'ADMIN_DELETE_CHAT_MESSAGE', 'CHAT_MESSAGE', $2, $3)`,
+          [adminId, messageId, reason]
+        );
       });
+
+      broadcastChatMessageDeleted(dbRoomType, roomId, messageId);
+
+      return sendSuccess(
+        res,
+        { messageId, roomType, roomId, deleted: true },
+        200,
+        'Chat message deleted by moderator.'
+      );
     } catch (err) {
       next(err);
     }

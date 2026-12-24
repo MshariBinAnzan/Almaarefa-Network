@@ -2,6 +2,7 @@ import express, { Application } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -11,6 +12,7 @@ import { isSupabaseAuthEnabled } from './config/supabase.js';
 import { errorHandler, notFoundHandler } from './middlewares/errorHandler.js';
 import { ForbiddenError } from './utils/errors.js';
 import { sendSuccess } from './utils/response.js';
+import { recordSystemEvent } from './modules/moderation/system-logger.service.js';
 
 import authRouter from './modules/auth/auth.routes.js';
 import profilesRouter from './modules/profiles/profiles.routes.js';
@@ -30,6 +32,10 @@ import uploadsRouter from './modules/uploads/uploads.routes.js';
 import notificationsRouter from './modules/notifications/notifications.routes.js';
 import bookmarksRouter from './modules/bookmarks/bookmarks.routes.js';
 import chatRouter from './modules/chat/chat.routes.js';
+import {
+  supportRouter,
+  adminSupportRouter,
+} from './modules/support/support.routes.js';
 
 function resolveFrontendDir(): string | null {
   const currentDir = path.dirname(fileURLToPath(import.meta.url));
@@ -41,6 +47,26 @@ function resolveFrontendDir(): string | null {
   return (
     candidates.find((dir) => fs.existsSync(path.join(dir, 'index.html'))) || null
   );
+}
+
+interface SupportWidgetCache {
+  path: string;
+  mtimeMs: number;
+  content: Buffer;
+  etag: string;
+  lastModified: string;
+}
+
+let supportWidgetCache: SupportWidgetCache | null = null;
+
+function resolveSupportWidgetPath(): string | null {
+  const currentDir = path.dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    path.resolve(currentDir, '../../../frontend/js/components/support-widget.js'),
+    path.resolve(currentDir, '../../../../frontend/js/components/support-widget.js'),
+    path.resolve(process.cwd(), '../frontend/js/components/support-widget.js'),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || null;
 }
 
 export function createApp(): Application {
@@ -75,9 +101,14 @@ export function createApp(): Application {
             'https://cdn.tailwindcss.com',
             'https://unpkg.com',
           ],
-          styleSrc: ["'self'", "'unsafe-inline'", 'https://cdn.tailwindcss.com'],
+          styleSrc: [
+            "'self'",
+            "'unsafe-inline'",
+            'https://cdn.tailwindcss.com',
+            'https://fonts.googleapis.com',
+          ],
           imgSrc: ["'self'", 'data:', 'blob:', 'https:'],
-          fontSrc: ["'self'", 'data:', 'https:'],
+          fontSrc: ["'self'", 'data:', 'https:', 'https://fonts.gstatic.com'],
           frameSrc: ["'self'", 'blob:', 'https:'],
           connectSrc: Array.from(connectSources),
           objectSrc: ["'none'"],
@@ -126,6 +157,20 @@ export function createApp(): Application {
       standardHeaders: true,
       legacyHeaders: false,
       message: rateLimitMessage,
+      handler: (req, res, _next, options) => {
+        void recordSystemEvent({
+          level: 'WARN',
+          category: 'RATE_LIMIT',
+          eventType: 'RATE_LIMIT_EXCEEDED',
+          statusCode: 429,
+          method: req.method,
+          path: req.originalUrl,
+          userId: req.user?.userId ?? null,
+          rawIp: req.ip,
+          message: 'API rate limit exceeded',
+        });
+        res.status(options.statusCode).json(options.message);
+      },
     });
     app.use(env.apiPrefix, apiLimiter);
 
@@ -135,6 +180,20 @@ export function createApp(): Application {
       standardHeaders: true,
       legacyHeaders: false,
       message: rateLimitMessage,
+      handler: (req, res, _next, options) => {
+        void recordSystemEvent({
+          level: 'WARN',
+          category: 'RATE_LIMIT',
+          eventType: 'RATE_LIMIT_EXCEEDED',
+          statusCode: 429,
+          method: req.method,
+          path: req.originalUrl,
+          userId: req.user?.userId ?? null,
+          rawIp: req.ip,
+          message: 'Auth rate limit exceeded',
+        });
+        res.status(options.statusCode).json(options.message);
+      },
     });
     app.use(`${env.apiPrefix}/auth/login`, authLimiter);
     app.use(`${env.apiPrefix}/auth/register`, authLimiter);
@@ -224,8 +283,53 @@ export function createApp(): Application {
   api.use('/notifications', notificationsRouter);
   api.use('/bookmarks', bookmarksRouter);
   api.use('/chats', chatRouter);
+  api.use('/support', supportRouter);
+  api.use('/admin/support', adminSupportRouter);
 
   app.use(env.apiPrefix, api);
+
+  // Serve embeddable Shadow DOM support widget script (/widget.js) with in-memory mtime & ETag caching
+  app.get('/widget.js', async (req, res, next) => {
+    try {
+      const widgetPath = resolveSupportWidgetPath();
+      if (!widgetPath) {
+        return res.status(404).send('Support widget not found.');
+      }
+
+      const stat = await fs.promises.stat(widgetPath);
+      if (
+        !supportWidgetCache ||
+        supportWidgetCache.path !== widgetPath ||
+        supportWidgetCache.mtimeMs !== stat.mtimeMs
+      ) {
+        const content = await fs.promises.readFile(widgetPath);
+        const digest = crypto
+          .createHash('sha256')
+          .update(content)
+          .digest('hex')
+          .slice(0, 16);
+        supportWidgetCache = {
+          path: widgetPath,
+          mtimeMs: stat.mtimeMs,
+          content,
+          etag: `"${digest}"`,
+          lastModified: stat.mtime.toUTCString(),
+        };
+      }
+
+      res.setHeader('ETag', supportWidgetCache.etag);
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      res.setHeader('Last-Modified', supportWidgetCache.lastModified);
+      const inm = String(req.headers['if-none-match'] || '').trim();
+      if (inm && inm.replace(/^W\//, '') === supportWidgetCache.etag) {
+        return res.status(304).end();
+      }
+      res.type('application/javascript; charset=utf-8');
+      return res.send(supportWidgetCache.content);
+    } catch (err) {
+      return next(err);
+    }
+  });
 
   // Optionally serve the static Vanilla JS frontend directly from Express
   const frontendDir =

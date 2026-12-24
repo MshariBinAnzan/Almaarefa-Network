@@ -108,7 +108,9 @@ class DatabaseManager implements DbClient {
         max: 20,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 5000,
-        ssl: env.databaseSsl ? { rejectUnauthorized: false } : undefined,
+        ssl: env.databaseSsl
+          ? { rejectUnauthorized: env.databaseSslRejectUnauthorized }
+          : undefined,
       });
       this.pgPool.on('error', (err) => {
         console.error('[PostgreSQL Pool Error]:', err);

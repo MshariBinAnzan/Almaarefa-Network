@@ -15,6 +15,11 @@ export interface AuthenticatedUser {
   role: UserRole;
   isVerified: boolean;
   isActive: boolean;
+  mutedUntil: string | null;
+  muteReason: string | null;
+  isPostingRestricted: boolean;
+  restrictionReason: string | null;
+  warningsCount: number;
 }
 
 declare global {
@@ -145,8 +150,14 @@ export async function authenticate(
         role: UserRole;
         is_verified: boolean;
         is_active: boolean;
+        muted_until: Date | string | null;
+        mute_reason: string | null;
+        is_posting_restricted: boolean;
+        restriction_reason: string | null;
+        warnings_count: number;
       }>(
-        `SELECT user_id, university_email, role, is_verified, is_active
+        `SELECT user_id, university_email, role, is_verified, is_active,
+                muted_until, mute_reason, is_posting_restricted, restriction_reason, warnings_count
          FROM users
          WHERE user_id = $1`,
         [userId]
@@ -171,6 +182,11 @@ export async function authenticate(
       role: user.role,
       isVerified: user.is_verified,
       isActive: user.is_active,
+      mutedUntil: user.muted_until ? new Date(user.muted_until).toISOString() : null,
+      muteReason: user.mute_reason ?? null,
+      isPostingRestricted: Boolean(user.is_posting_restricted),
+      restrictionReason: user.restriction_reason ?? null,
+      warningsCount: Number(user.warnings_count ?? 0),
     };
     req.accessToken = token;
 
@@ -212,8 +228,14 @@ export async function optionalAuthenticate(
           role: UserRole;
           is_verified: boolean;
           is_active: boolean;
+          muted_until: Date | string | null;
+          mute_reason: string | null;
+          is_posting_restricted: boolean;
+          restriction_reason: string | null;
+          warnings_count: number;
         }>(
-          `SELECT user_id, university_email, role, is_verified, is_active
+          `SELECT user_id, university_email, role, is_verified, is_active,
+                  muted_until, mute_reason, is_posting_restricted, restriction_reason, warnings_count
            FROM users
            WHERE user_id = $1 AND is_active = TRUE`,
           [userId]
@@ -227,6 +249,11 @@ export async function optionalAuthenticate(
           role: user.role,
           isVerified: user.is_verified,
           isActive: user.is_active,
+          mutedUntil: user.muted_until ? new Date(user.muted_until).toISOString() : null,
+          muteReason: user.mute_reason ?? null,
+          isPostingRestricted: Boolean(user.is_posting_restricted),
+          restrictionReason: user.restriction_reason ?? null,
+          warningsCount: Number(user.warnings_count ?? 0),
         };
         req.accessToken = token;
         return db.runWithUserContext(
@@ -263,4 +290,39 @@ export function authorize(...allowedRoles: UserRole[]) {
     }
     next();
   };
+}
+
+export function requireCanWrite(
+  req: Request,
+  _res: Response,
+  next: NextFunction
+): void {
+  if (!req.user) {
+    return next(
+      new UnauthorizedError('Authentication required.', 'UNAUTHORIZED')
+    );
+  }
+  if (req.user.isPostingRestricted) {
+    return next(
+      new ForbiddenError(
+        'Your posting and messaging privileges have been restricted. To regain posting privileges, please contact support.',
+        'POSTING_RESTRICTED'
+      )
+    );
+  }
+  if (req.user.mutedUntil) {
+    const expiryMs = new Date(req.user.mutedUntil).getTime();
+    if (!Number.isNaN(expiryMs) && expiryMs > Date.now()) {
+      const reasonSuffix = req.user.muteReason
+        ? ` Reason: ${req.user.muteReason}`
+        : '';
+      return next(
+        new ForbiddenError(
+          `You are temporarily timed out from posting and messaging until ${req.user.mutedUntil}.${reasonSuffix}`,
+          'USER_MUTED'
+        )
+      );
+    }
+  }
+  next();
 }
