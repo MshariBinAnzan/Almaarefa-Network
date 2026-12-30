@@ -294,9 +294,19 @@
       return res.data;
     },
 
-    async createClassGroup({ courseId, title, semester, academicYear, description = null }) {
+    async createClassGroup({
+      courseId,
+      courseCode,
+      courseName,
+      title,
+      semester,
+      academicYear,
+      description = null,
+    }) {
       const res = await api().post('/class-groups', {
-        courseId,
+        ...(courseId ? { courseId } : {}),
+        ...(courseCode ? { courseCode } : {}),
+        ...(courseName ? { courseName } : {}),
         title,
         semester,
         academicYear: Number(academicYear),
@@ -485,6 +495,29 @@
     async getEvents({ from, to, clubId, classGroupId } = {}) {
       const res = await api().get(`/events${toQuery({ from, to, clubId, classGroupId })}`);
       return res.data || [];
+    },
+
+    async getMyEvents() {
+      const res = await api().get('/events/mine');
+      return res.data || [];
+    },
+
+    async getAdminEvents(status = 'PENDING', page = 1, limit = 50) {
+      const res = await api().get(
+        `/admin/events${toQuery({ status, page, limit })}`
+      );
+      return res.data || [];
+    },
+
+    async reviewAdminEvent(eventId, { status, reviewNote = null }) {
+      const res = await api().patch(
+        `/admin/events/${encodeURIComponent(eventId)}`,
+        {
+          status,
+          ...(reviewNote ? { reviewNote } : {}),
+        }
+      );
+      return res.data;
     },
 
     async createEvent({ title, description, location, startTime, endTime, clubId = null, classGroupId = null }) {

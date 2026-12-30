@@ -217,4 +217,60 @@ describe('Course Group Request Feature Integration', () => {
       });
     expect(resubmitRes.status).toBe(201);
   });
+
+  it('allows admin POST /api/v1/class-groups to find-or-create a master catalog course without duplicates', async () => {
+    // First group for BUSN 201 (not yet in seeded courses table)
+    const firstRes = await request(app)
+      .post('/api/v1/class-groups')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        courseCode: 'BUSN 201',
+        courseName: 'Introduction to Business',
+        title: 'BUSN 201 - Section A',
+        semester: 'Fall',
+        academicYear: 2026,
+      });
+    expect(firstRes.status).toBe(201);
+    expect(firstRes.body.data.courseCode).toBe('BUSN 201');
+    expect(firstRes.body.data.courseName).toBe('Introduction to Business');
+    const busnCourseId = firstRes.body.data.courseId;
+    expect(busnCourseId).toBeTruthy();
+
+    // Second group for BUSN 201 in another semester reuses the exact same courseId (no duplicate course created)
+    const secondRes = await request(app)
+      .post('/api/v1/class-groups')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        courseCode: 'busn201',
+        courseName: 'Introduction to Business',
+        title: 'BUSN 201 - Section B',
+        semester: 'Spring',
+        academicYear: 2026,
+      });
+    expect(secondRes.status).toBe(201);
+    expect(secondRes.body.data.courseId).toBe(busnCourseId);
+
+    // Existing courseId-based creation still works unchanged
+    const thirdRes = await request(app)
+      .post('/api/v1/class-groups')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        courseId: busnCourseId,
+        title: 'BUSN 201 - Section C',
+        semester: 'Summer',
+        academicYear: 2027,
+      });
+    expect(thirdRes.status).toBe(201);
+    expect(thirdRes.body.data.courseId).toBe(busnCourseId);
+
+    const coursesRes = await request(app)
+      .get('/api/v1/courses')
+      .set('Authorization', `Bearer ${adminToken}`);
+    expect(coursesRes.status).toBe(200);
+    const busnMatches = coursesRes.body.data.filter(
+      (c: { courseCode: string }) =>
+        c.courseCode.replace(/[^A-Z0-9]/gi, '').toUpperCase() === 'BUSN201'
+    );
+    expect(busnMatches).toHaveLength(1);
+  });
 });

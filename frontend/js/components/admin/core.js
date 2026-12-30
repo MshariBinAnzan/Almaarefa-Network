@@ -51,11 +51,15 @@
     deletedLoading: false,
     purgeConfirmPost: null,
 
-    // Tab 4: Club Requests & Support Appeals
+    // Tab 4: Club Requests, Event Approvals & Support Appeals
     clubStatus: 'PENDING',
     clubRequests: [],
     clubRequestsLoading: false,
     clubNotes: {},
+    eventStatus: 'PENDING',
+    eventRequests: [],
+    eventRequestsLoading: false,
+    eventNotes: {},
     appealsStatus: 'PENDING',
     appeals: [],
     appealsLoading: false,
@@ -147,6 +151,13 @@
       courseRequests: [],
       courseRequestsLoading: false,
       courseRequestNotes: {},
+      cgCourseQuery: '',
+      cgCourseDropdownOpen: false,
+      cgSelectedCourse: null,
+      cgTitleDraft: '',
+      cgSemesterDraft: 'Fall',
+      cgYearDraft: new Date().getFullYear(),
+      cgDescDraft: '',
       submitting: false,
     },
 
@@ -681,6 +692,7 @@
       Number(stats?.pendingChatReports || 0) +
       Number(stats?.pendingAppealsCount || 0) +
       Number(stats?.pendingClubRequests || 0) +
+      Number(stats?.pendingEventRequests || 0) +
       Number(stats?.pendingCourseGroupRequests || 0) +
       Number(stats?.waitingSupportCount || 0)
     );
@@ -774,8 +786,11 @@
       },
       {
         tab: 'clubs_appeals',
-        label: 'Appeals & Clubs',
-        value: (s.pendingAppealsCount ?? 0) + (s.pendingClubRequests ?? 0),
+        label: 'Appeals, Clubs & Events',
+        value:
+          (s.pendingAppealsCount ?? 0) +
+          (s.pendingClubRequests ?? 0) +
+          (s.pendingEventRequests ?? 0),
         icon: 'inbox',
         tone: 'text-brand-700 bg-brand-50 border-brand-200',
       },
@@ -1166,8 +1181,8 @@
               <h2 class="text-sm font-bold text-slate-900">Governance Shortcuts</h2>
               <div class="grid grid-cols-2 gap-2.5">
                 <button type="button" data-admin-tab="clubs_appeals" class="p-3 rounded-xl border border-line bg-surface-2 hover:bg-brand-50 hover:border-brand-300 text-start cursor-pointer transition-colors">
-                  <div class="text-xs font-bold text-slate-900">Clubs &amp; Appeals</div>
-                  <div class="text-[11px] text-slate-500 mt-0.5">${(s.pendingClubRequests ?? 0) + (s.pendingAppealsCount ?? 0)} pending reviews</div>
+                  <div class="text-xs font-bold text-slate-900">Clubs, Events &amp; Appeals</div>
+                  <div class="text-[11px] text-slate-500 mt-0.5">${(s.pendingClubRequests ?? 0) + (s.pendingEventRequests ?? 0) + (s.pendingAppealsCount ?? 0)} pending reviews</div>
                 </button>
                 <button type="button" data-admin-tab="users" class="p-3 rounded-xl border border-line bg-surface-2 hover:bg-brand-50 hover:border-brand-300 text-start cursor-pointer transition-colors">
                   <div class="text-xs font-bold text-slate-900">Users &amp; Sanctions</div>
@@ -1201,8 +1216,11 @@
       { id: 'deleted', label: 'Deleted Posts', count: s.deletedPostsCount },
       {
         id: 'clubs_appeals',
-        label: 'Clubs & Appeals',
-        count: (s.pendingClubRequests ?? 0) + (s.pendingAppealsCount ?? 0),
+        label: 'Clubs, Events & Appeals',
+        count:
+          (s.pendingClubRequests ?? 0) +
+          (s.pendingEventRequests ?? 0) +
+          (s.pendingAppealsCount ?? 0),
       },
       { id: 'users', label: 'Users', count: null },
       { id: 'watchlist', label: 'Watchlist', count: s.activeWatchlistRulesCount },

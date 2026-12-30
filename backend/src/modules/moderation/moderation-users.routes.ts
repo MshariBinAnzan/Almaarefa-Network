@@ -585,6 +585,306 @@ adminUsersRouter.patch(
   }
 );
 
+// ============================================================================
+// STUDENT EVENT APPROVALS (ADMIN ONLY)
+// ============================================================================
+
+const reviewEventSchema = z.object({
+  status: z.enum(['APPROVED', 'REJECTED']),
+  reviewNote: z.string().trim().max(1000).optional().nullable(),
+});
+
+// GET /api/v1/admin/events
+adminUsersRouter.get(
+  '/events',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { page, limit, offset } = parsePaginationParams(
+        req.query as Record<string, unknown>,
+        20
+      );
+      const status = (req.query.status as string | undefined)
+        ?.trim()
+        .toUpperCase();
+
+      const conditions: string[] = [];
+      const params: unknown[] = [];
+
+      if (status && status !== 'ALL') {
+        params.push(status);
+        conditions.push(`e.status = $${params.length}`);
+      }
+
+      const whereSql =
+        conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+      const countRes = await db.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM campus_events e ${whereSql}`,
+        params
+      );
+      const totalCount = Number(countRes.rows[0]?.count ?? 0);
+
+      const limitIdx = params.length + 1;
+      const offsetIdx = params.length + 2;
+
+      const listRes = await db.query<{
+        event_id: string;
+        club_id: string | null;
+        club_name: string | null;
+        club_logo_url: string | null;
+        class_group_id: string | null;
+        class_group_title: string | null;
+        created_by: string | null;
+        title: string;
+        description: string;
+        location: string;
+        start_time: Date | string;
+        end_time: Date | string;
+        status: 'PENDING' | 'APPROVED' | 'REJECTED';
+        reviewed_by: string | null;
+        review_note: string | null;
+        reviewed_at: Date | string | null;
+        created_at: Date | string;
+        going_count: string;
+        creator_full_name: string | null;
+        creator_username: string | null;
+        creator_email: string | null;
+        creator_avatar_url: string | null;
+        creator_department_code: string | null;
+      }>(
+        `SELECT e.event_id, e.club_id, e.class_group_id, e.created_by,
+                c.name AS club_name, c.logo_url AS club_logo_url,
+                cg.title AS class_group_title,
+                e.title, e.description, e.location, e.start_time, e.end_time,
+                e.status, e.reviewed_by, e.review_note, e.reviewed_at, e.created_at,
+                (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS going_count,
+                p.full_name AS creator_full_name,
+                p.username AS creator_username,
+                u.university_email AS creator_email,
+                p.avatar_url AS creator_avatar_url,
+                d.code AS creator_department_code
+         FROM campus_events e
+         LEFT JOIN clubs c ON c.club_id = e.club_id
+         LEFT JOIN class_group cg ON cg.group_id = e.class_group_id
+         LEFT JOIN users u ON u.user_id = e.created_by
+         LEFT JOIN profiles p ON p.user_id = e.created_by
+         LEFT JOIN departments d ON d.department_id = p.department_id
+         ${whereSql}
+         ORDER BY CASE WHEN e.status = 'PENDING' THEN 0 ELSE 1 END ASC, e.created_at DESC
+         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        [...params, limit, offset]
+      );
+
+      const items = listRes.rows.map((r) => ({
+        eventId: r.event_id,
+        clubId: r.club_id ?? null,
+        clubName: r.club_name ?? null,
+        clubLogoUrl: r.club_logo_url ?? null,
+        classGroupId: r.class_group_id ?? null,
+        classGroupTitle: r.class_group_title ?? null,
+        createdBy: r.created_by ?? null,
+        creator: r.created_by
+          ? {
+              userId: r.created_by,
+              fullName: r.creator_full_name || 'Student',
+              username: r.creator_username || 'student',
+              universityEmail: r.creator_email || undefined,
+              avatarUrl: r.creator_avatar_url ?? null,
+              departmentCode: r.creator_department_code ?? null,
+            }
+          : null,
+        club: r.club_id
+          ? {
+              clubId: r.club_id,
+              name: r.club_name || 'Campus Club',
+              logoUrl: r.club_logo_url ?? null,
+            }
+          : null,
+        title: r.title,
+        description: r.description,
+        location: r.location,
+        startTime: new Date(r.start_time).toISOString(),
+        endTime: new Date(r.end_time).toISOString(),
+        goingCount: Number(r.going_count ?? 0),
+        isGoing: false,
+        status: r.status,
+        reviewedBy: r.reviewed_by ?? null,
+        reviewNote: r.review_note ?? null,
+        reviewedAt: r.reviewed_at ? new Date(r.reviewed_at).toISOString() : null,
+        createdAt: new Date(r.created_at).toISOString(),
+      }));
+
+      return sendPaginated(res, items, page, limit, totalCount);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// PATCH /api/v1/admin/events/:eventId
+adminUsersRouter.patch(
+  '/events/:eventId',
+  validate({ body: reviewEventSchema }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { eventId } = req.params;
+      const { status, reviewNote } = req.body as {
+        status: 'APPROVED' | 'REJECTED';
+        reviewNote?: string | null;
+      };
+      const adminId = req.user!.userId;
+
+      const existing = await db.query<{
+        event_id: string;
+        club_id: string | null;
+        club_name: string | null;
+        club_logo_url: string | null;
+        class_group_id: string | null;
+        class_group_title: string | null;
+        created_by: string | null;
+        title: string;
+        description: string;
+        location: string;
+        start_time: Date | string;
+        end_time: Date | string;
+        status: 'PENDING' | 'APPROVED' | 'REJECTED';
+      }>(
+        `SELECT e.event_id, e.club_id, c.name AS club_name, c.logo_url AS club_logo_url,
+                e.class_group_id, cg.title AS class_group_title,
+                e.created_by, e.title, e.description, e.location,
+                e.start_time, e.end_time, e.status
+         FROM campus_events e
+         LEFT JOIN clubs c ON c.club_id = e.club_id
+         LEFT JOIN class_group cg ON cg.group_id = e.class_group_id
+         WHERE e.event_id = $1`,
+        [eventId]
+      );
+
+      if (existing.rowCount === 0) {
+        throw new NotFoundError('Campus event not found.');
+      }
+
+      const ev = existing.rows[0];
+      if (ev.status !== 'PENDING') {
+        throw new ConflictError('Event has already been reviewed.');
+      }
+
+      const updated = await db.withTransaction(async (tx) => {
+        const upRes = await tx.query<{
+          event_id: string;
+          status: 'PENDING' | 'APPROVED' | 'REJECTED';
+          reviewed_by: string | null;
+          review_note: string | null;
+          reviewed_at: Date | string | null;
+        }>(
+          `UPDATE campus_events
+           SET status = $2,
+               reviewed_by = $3,
+               review_note = $4,
+               reviewed_at = CURRENT_TIMESTAMP,
+               updated_at = CURRENT_TIMESTAMP
+           WHERE event_id = $1
+           RETURNING event_id, status, reviewed_by, review_note, reviewed_at`,
+          [eventId, status, adminId, reviewNote ?? null]
+        );
+
+        await tx.query(
+          `INSERT INTO admin_audit_logs (admin_id, action_type, target_type, target_id, action_details)
+           VALUES ($1, $2, 'EVENT', $3, $4)`,
+          [
+            adminId,
+            status === 'APPROVED' ? 'APPROVE_EVENT' : 'REJECT_EVENT',
+            eventId,
+            JSON.stringify({
+              title: ev.title,
+              reviewNote: reviewNote ?? null,
+            }),
+          ]
+        );
+
+        if (ev.created_by) {
+          await notificationsService.createNotification(
+            {
+              userId: ev.created_by,
+              type: 'EVENT_REQUEST_UPDATE',
+              title:
+                status === 'APPROVED'
+                  ? `Event Approved: ${ev.title}`
+                  : `Event Not Approved: ${ev.title}`,
+              message:
+                status === 'APPROVED'
+                  ? `Your event "${ev.title}" has been approved and is now live on the Campus Event Calendar.`
+                  : `Your event "${ev.title}" was rejected by an administrator.${reviewNote ? ` Note: ${reviewNote}` : ''}`,
+              referenceType: 'EVENT',
+              referenceId: eventId,
+            },
+            tx
+          );
+        }
+
+        if (status === 'APPROVED' && ev.club_id) {
+          await tx.query(
+            `INSERT INTO notifications (user_id, type, title, message, reference_type, reference_id)
+             SELECT m.user_id, 'CLUB_EVENT', $3, $4, 'EVENT', $5
+             FROM club_members m
+             LEFT JOIN notification_preferences np ON np.user_id = m.user_id
+             WHERE m.club_id = $1
+               AND m.status = 'ACTIVE'
+               AND m.user_id != COALESCE($2::uuid, '00000000-0000-0000-0000-000000000000'::uuid)
+               AND COALESCE(np.club_events, TRUE) = TRUE`,
+            [
+              ev.club_id,
+              ev.created_by,
+              `New Event: ${ev.title}`,
+              `${ev.club_name || 'Campus Club'} scheduled "${ev.title}" at ${ev.location || 'Campus'}.`,
+              eventId,
+            ]
+          );
+        }
+
+        return upRes.rows[0];
+      });
+
+      return sendSuccess(
+        res,
+        {
+          eventId: ev.event_id,
+          clubId: ev.club_id ?? null,
+          clubName: ev.club_name ?? null,
+          clubLogoUrl: ev.club_logo_url ?? null,
+          classGroupId: ev.class_group_id ?? null,
+          classGroupTitle: ev.class_group_title ?? null,
+          createdBy: ev.created_by ?? null,
+          club: ev.club_id
+            ? {
+                clubId: ev.club_id,
+                name: ev.club_name || 'Campus Club',
+                logoUrl: ev.club_logo_url ?? null,
+              }
+            : null,
+          title: ev.title,
+          description: ev.description,
+          location: ev.location,
+          startTime: new Date(ev.start_time).toISOString(),
+          endTime: new Date(ev.end_time).toISOString(),
+          status: updated.status,
+          reviewedBy: updated.reviewed_by ?? null,
+          reviewNote: updated.review_note ?? null,
+          reviewedAt: updated.reviewed_at
+            ? new Date(updated.reviewed_at).toISOString()
+            : null,
+        },
+        200,
+        status === 'APPROVED'
+          ? 'Event approved and published to the calendar.'
+          : 'Event rejected.'
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
 // GET /api/v1/admin/course-group-requests
 adminUsersRouter.get(
   '/course-group-requests',

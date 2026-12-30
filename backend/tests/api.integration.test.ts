@@ -535,7 +535,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
       expect(approveJoinRes.body.data.status).toBe('APPROVED');
     });
 
-    it('Publishes a campus event, fetches calendar feed, and toggles student Going status', async () => {
+    it('Submits a campus event as PENDING, approves as Admin, fetches calendar feed, and toggles student Going status', async () => {
       const createEvRes = await request(app)
         .post('/api/v1/events')
         .set('Authorization', `Bearer ${leaderAccessToken}`)
@@ -549,7 +549,30 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
         });
 
       expect(createEvRes.status).toBe(201);
+      expect(createEvRes.body.data.status).toBe('PENDING');
+      expect(createEvRes.body.message).toMatch(/pending admin approval/i);
       createdEventId = createEvRes.body.data.eventId;
+
+      // Cannot RSVP before admin approval
+      const earlyGoing = await request(app)
+        .post(`/api/v1/events/${createdEventId}/going`)
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(earlyGoing.status).toBe(409);
+
+      // Non-admin cannot approve events
+      const forbiddenApprove = await request(app)
+        .patch(`/api/v1/admin/events/${createdEventId}`)
+        .set('Authorization', `Bearer ${leaderAccessToken}`)
+        .send({ status: 'APPROVED' });
+      expect(forbiddenApprove.status).toBe(403);
+
+      // Admin approves the event
+      const approveRes = await request(app)
+        .patch(`/api/v1/admin/events/${createdEventId}`)
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({ status: 'APPROVED' });
+      expect(approveRes.status).toBe(200);
+      expect(approveRes.body.data.status).toBe('APPROVED');
 
       const goingRes = await request(app)
         .post(`/api/v1/events/${createdEventId}/going`)
@@ -572,6 +595,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
           expect.objectContaining({
             eventId: SEED_IDS.eventAiWorkshop,
             title: 'Introduction to AI & Deep Learning Workshop',
+            status: 'APPROVED',
             club: {
               clubId: SEED_IDS.clubAi,
               name: 'AI & Robotics Club',
@@ -581,6 +605,7 @@ describe('Almaarefa Network Backend API — Complete Integration Test Suite', ()
           expect.objectContaining({
             eventId: createdEventId,
             title: 'Campus Hackathon 2026 Kickoff',
+            status: 'APPROVED',
             isGoing: true,
             goingCount: 1,
           }),

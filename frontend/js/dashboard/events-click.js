@@ -957,7 +957,9 @@
     const editEventBtn = e.target.closest('[data-edit-event]');
     if (editEventBtn) {
       const eventId = editEventBtn.getAttribute('data-edit-event');
-      const ev = state.events.find((x) => x.eventId === eventId);
+      const ev =
+        state.events.find((x) => x.eventId === eventId) ||
+        (state.myEvents || []).find((x) => x.eventId === eventId);
       if (!ev) return;
       const startD = new Date(ev.startTime);
       const endD = new Date(ev.endTime);
@@ -993,6 +995,7 @@
       try {
         await window.DataService.deleteEvent(eventId);
         state.events = state.events.filter((ev) => ev.eventId !== eventId);
+        state.myEvents = (state.myEvents || []).filter((ev) => ev.eventId !== eventId);
         if (state.clubDetail?.events) {
           state.clubDetail.events = state.clubDetail.events.filter(
             (ev) => ev.eventId !== eventId

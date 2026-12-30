@@ -49,6 +49,7 @@
         window.DataService.getClassGroups({ limit: 100 }),
         window.DataService.getClubs(),
         window.DataService.getEvents(),
+        window.DataService.getMyEvents().catch(() => []),
         window.DataService.getDepartments(),
       ];
 
@@ -62,6 +63,7 @@
         groups,
         clubs,
         events,
+        myEvents,
         departments,
         adminStats,
       ] = await Promise.all(requests);
@@ -71,6 +73,7 @@
       state.classGroups = groups || [];
       state.clubs = clubs || [];
       state.events = events || [];
+      state.myEvents = myEvents || [];
       state.departments = departments || [];
       if (adminStats) {
         state.adminPendingCount =
@@ -79,6 +82,7 @@
           Number(adminStats.pendingAppealsCount || 0) +
           Number(adminStats.pendingClubRequests || 0) +
           Number(adminStats.pendingCourseGroupRequests || 0) +
+          Number(adminStats.pendingEventRequests || 0) +
           Number(adminStats.waitingSupportCount || 0);
       }
     } catch (err) {

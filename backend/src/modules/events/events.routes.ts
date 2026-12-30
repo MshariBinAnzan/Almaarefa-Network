@@ -76,6 +76,10 @@ function formatEventRow(row: {
   end_time: Date | string;
   going_count: string | number;
   is_going: boolean;
+  status?: 'PENDING' | 'APPROVED' | 'REJECTED';
+  reviewed_by?: string | null;
+  review_note?: string | null;
+  reviewed_at?: Date | string | null;
   created_at?: Date | string;
 }) {
   return {
@@ -100,13 +104,17 @@ function formatEventRow(row: {
     endTime: new Date(row.end_time).toISOString(),
     goingCount: Number(row.going_count ?? 0),
     isGoing: Boolean(row.is_going),
+    status: row.status ?? 'APPROVED',
+    reviewedBy: row.reviewed_by ?? null,
+    reviewNote: row.review_note ?? null,
+    reviewedAt: row.reviewed_at ? new Date(row.reviewed_at).toISOString() : null,
     ...(row.created_at
       ? { createdAt: new Date(row.created_at).toISOString() }
       : {}),
   };
 }
 
-// GET /api/v1/events
+// GET /api/v1/events (Public/general calendar — APPROVED events only)
 router.get(
   '/',
   authenticate,
@@ -121,7 +129,7 @@ router.get(
       const classGroupId = (req.query.classGroupId ||
         req.query.class_group_id) as string | undefined;
 
-      const conditions: string[] = [];
+      const conditions: string[] = [`e.status = 'APPROVED'`];
       const params: unknown[] = [];
 
       if (from) {
@@ -173,6 +181,10 @@ router.get(
         location: string;
         start_time: Date | string;
         end_time: Date | string;
+        status: 'PENDING' | 'APPROVED' | 'REJECTED';
+        reviewed_by: string | null;
+        review_note: string | null;
+        reviewed_at: Date | string | null;
         created_at: Date | string;
         going_count: string;
         is_going: boolean;
@@ -180,7 +192,8 @@ router.get(
         `SELECT e.event_id, e.club_id, e.class_group_id, e.created_by,
                 c.name AS club_name, c.logo_url AS club_logo_url,
                 cg.title AS class_group_title,
-                e.title, e.description, e.location, e.start_time, e.end_time, e.created_at,
+                e.title, e.description, e.location, e.start_time, e.end_time,
+                e.status, e.reviewed_by, e.review_note, e.reviewed_at, e.created_at,
                 (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS going_count,
                 EXISTS (
                   SELECT 1 FROM event_rsvps r2
@@ -196,6 +209,61 @@ router.get(
 
       const events = listRes.rows.map(formatEventRow);
       return sendSuccess(res, events);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/v1/events/mine (Authenticated user's own events across all statuses)
+router.get(
+  '/mine',
+  authenticate,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.user!.userId;
+
+      const listRes = await db.query<{
+        event_id: string;
+        club_id: string | null;
+        club_name: string | null;
+        club_logo_url: string | null;
+        class_group_id: string | null;
+        class_group_title: string | null;
+        created_by: string | null;
+        title: string;
+        description: string;
+        location: string;
+        start_time: Date | string;
+        end_time: Date | string;
+        status: 'PENDING' | 'APPROVED' | 'REJECTED';
+        reviewed_by: string | null;
+        review_note: string | null;
+        reviewed_at: Date | string | null;
+        created_at: Date | string;
+        going_count: string;
+        is_going: boolean;
+      }>(
+        `SELECT e.event_id, e.club_id, e.class_group_id, e.created_by,
+                c.name AS club_name, c.logo_url AS club_logo_url,
+                cg.title AS class_group_title,
+                e.title, e.description, e.location, e.start_time, e.end_time,
+                e.status, e.reviewed_by, e.review_note, e.reviewed_at, e.created_at,
+                (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS going_count,
+                EXISTS (
+                  SELECT 1 FROM event_rsvps r2
+                  WHERE r2.event_id = e.event_id AND r2.user_id = $1
+                ) AS is_going
+         FROM campus_events e
+         LEFT JOIN clubs c ON c.club_id = e.club_id
+         LEFT JOIN class_group cg ON cg.group_id = e.class_group_id
+         WHERE e.created_by = $1
+         ORDER BY CASE WHEN e.status = 'PENDING' THEN 0 WHEN e.status = 'REJECTED' THEN 1 ELSE 2 END ASC,
+                  e.created_at DESC`,
+        [userId]
+      );
+
+      return sendSuccess(res, listRes.rows.map(formatEventRow));
     } catch (err) {
       next(err);
     }
@@ -224,6 +292,10 @@ router.get(
         location: string;
         start_time: Date | string;
         end_time: Date | string;
+        status: 'PENDING' | 'APPROVED' | 'REJECTED';
+        reviewed_by: string | null;
+        review_note: string | null;
+        reviewed_at: Date | string | null;
         created_at: Date | string;
         going_count: string;
         is_going: boolean;
@@ -231,7 +303,8 @@ router.get(
         `SELECT e.event_id, e.club_id, e.class_group_id, e.created_by,
                 c.name AS club_name, c.logo_url AS club_logo_url,
                 cg.title AS class_group_title,
-                e.title, e.description, e.location, e.start_time, e.end_time, e.created_at,
+                e.title, e.description, e.location, e.start_time, e.end_time,
+                e.status, e.reviewed_by, e.review_note, e.reviewed_at, e.created_at,
                 (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS going_count,
                 EXISTS (
                   SELECT 1 FROM event_rsvps r2
@@ -248,7 +321,16 @@ router.get(
         throw new NotFoundError('Campus event not found.');
       }
 
-      return sendSuccess(res, formatEventRow(resEvent.rows[0]));
+      const row = resEvent.rows[0];
+      if (
+        row.status !== 'APPROVED' &&
+        row.created_by !== userId &&
+        req.user!.role !== 'ADMIN'
+      ) {
+        throw new NotFoundError('Campus event not found.');
+      }
+
+      return sendSuccess(res, formatEventRow(row));
     } catch (err) {
       next(err);
     }
@@ -340,6 +422,11 @@ router.post(
         classGroup = groupRes.rows[0];
       }
 
+      const isAdmin = req.user!.role === 'ADMIN';
+      const eventStatus: 'PENDING' | 'APPROVED' = isAdmin
+        ? 'APPROVED'
+        : 'PENDING';
+
       const inserted = await db.query<{
         event_id: string;
         club_id: string | null;
@@ -350,11 +437,20 @@ router.post(
         location: string;
         start_time: Date | string;
         end_time: Date | string;
+        status: 'PENDING' | 'APPROVED' | 'REJECTED';
+        reviewed_by: string | null;
+        review_note: string | null;
+        reviewed_at: Date | string | null;
         created_at: Date | string;
       }>(
-        `INSERT INTO campus_events (club_id, class_group_id, created_by, title, description, location, start_time, end_time)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-         RETURNING event_id, club_id, class_group_id, created_by, title, description, location, start_time, end_time, created_at`,
+        `INSERT INTO campus_events (
+           club_id, class_group_id, created_by, title, description, location,
+           start_time, end_time, status, reviewed_by, reviewed_at
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         RETURNING event_id, club_id, class_group_id, created_by, title, description,
+                   location, start_time, end_time, status, reviewed_by, review_note,
+                   reviewed_at, created_at`,
         [
           clubId,
           classGroupId,
@@ -364,13 +460,16 @@ router.post(
           location || 'Campus',
           startTime,
           endTime,
+          eventStatus,
+          isAdmin ? userId : null,
+          isAdmin ? new Date().toISOString() : null,
         ]
       );
 
       const ev = inserted.rows[0];
 
-      // Notify active club members when a club event is created
-      if (clubId && club) {
+      // Notify active club members immediately only when the event is already APPROVED
+      if (eventStatus === 'APPROVED' && clubId && club) {
         await db.runAsSystem(() =>
           db.query(
             `INSERT INTO notifications (user_id, type, title, message, reference_type, reference_id)
@@ -401,7 +500,10 @@ router.post(
           class_group_title: classGroup?.title ?? null,
           going_count: 0,
           is_going: false,
-        })
+        }),
+        eventStatus === 'PENDING'
+          ? 'Your event has been submitted and is pending admin approval.'
+          : 'Event published successfully.'
       );
     } catch (err) {
       next(err);
@@ -491,6 +593,10 @@ router.patch(
         location: string;
         start_time: Date | string;
         end_time: Date | string;
+        status: 'PENDING' | 'APPROVED' | 'REJECTED';
+        reviewed_by: string | null;
+        review_note: string | null;
+        reviewed_at: Date | string | null;
         created_at: Date | string;
         going_count: string;
         is_going: boolean;
@@ -498,7 +604,8 @@ router.patch(
         `SELECT e.event_id, e.club_id, e.class_group_id, e.created_by,
                 c.name AS club_name, c.logo_url AS club_logo_url,
                 cg.title AS class_group_title,
-                e.title, e.description, e.location, e.start_time, e.end_time, e.created_at,
+                e.title, e.description, e.location, e.start_time, e.end_time,
+                e.status, e.reviewed_by, e.review_note, e.reviewed_at, e.created_at,
                 (SELECT COUNT(*)::text FROM event_rsvps r WHERE r.event_id = e.event_id) AS going_count,
                 EXISTS (
                   SELECT 1 FROM event_rsvps r2
@@ -570,12 +677,17 @@ router.post(
       const { eventId } = req.params;
       const userId = req.user!.userId;
 
-      const eventCheck = await db.query(
-        'SELECT event_id FROM campus_events WHERE event_id = $1',
+      const eventCheck = await db.query<{ event_id: string; status: string }>(
+        'SELECT event_id, status FROM campus_events WHERE event_id = $1',
         [eventId]
       );
       if (eventCheck.rowCount === 0) {
         throw new NotFoundError('Campus event not found.');
+      }
+      if (eventCheck.rows[0].status !== 'APPROVED') {
+        throw new ConflictError(
+          'You can only mark Going on approved campus events.'
+        );
       }
 
       await db.query(
@@ -615,12 +727,17 @@ router.delete(
       const { eventId } = req.params;
       const userId = req.user!.userId;
 
-      const eventCheck = await db.query(
-        'SELECT event_id FROM campus_events WHERE event_id = $1',
+      const eventCheck = await db.query<{ event_id: string; status: string }>(
+        'SELECT event_id, status FROM campus_events WHERE event_id = $1',
         [eventId]
       );
       if (eventCheck.rowCount === 0) {
         throw new NotFoundError('Campus event not found.');
+      }
+      if (eventCheck.rows[0].status !== 'APPROVED') {
+        throw new ConflictError(
+          'You can only mark Going on approved campus events.'
+        );
       }
 
       await db.query(

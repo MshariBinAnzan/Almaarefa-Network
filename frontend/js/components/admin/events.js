@@ -264,21 +264,35 @@
       e.preventDefault();
       const ac = adminState.academics;
       if (ac.submitting) return;
-      const courseId = document.getElementById('admin-cg-course')?.value || '';
-      const title = (document.getElementById('admin-cg-title')?.value || '').trim();
-      const semester = (document.getElementById('admin-cg-semester')?.value || '').trim();
-      const academicYear = Number(document.getElementById('admin-cg-year')?.value || new Date().getFullYear());
-      const description = (document.getElementById('admin-cg-desc')?.value || '').trim() || null;
+      const selected = ac.cgSelectedCourse;
+      if (!selected || (!selected.courseId && !selected.code)) {
+        toast('Please search and select a course from the list.', true);
+        ac.cgCourseDropdownOpen = true;
+        rerender();
+        document.getElementById('admin-cg-course-search')?.focus();
+        return;
+      }
+      const title = (document.getElementById('admin-cg-title')?.value || ac.cgTitleDraft || '').trim();
+      const semester = (document.getElementById('admin-cg-semester')?.value || ac.cgSemesterDraft || '').trim();
+      const academicYear = Number(document.getElementById('admin-cg-year')?.value || ac.cgYearDraft || new Date().getFullYear());
+      const description = (document.getElementById('admin-cg-desc')?.value || ac.cgDescDraft || '').trim() || null;
       ac.submitting = true;
       rerender();
       try {
         await window.DataService.createClassGroup({
-          courseId,
+          ...(selected.courseId
+            ? { courseId: selected.courseId }
+            : { courseCode: selected.code, courseName: selected.name }),
           title,
           semester,
           academicYear,
           description,
         });
+        ac.cgSelectedCourse = null;
+        ac.cgCourseQuery = '';
+        ac.cgCourseDropdownOpen = false;
+        ac.cgTitleDraft = '';
+        ac.cgDescDraft = '';
         toast('Class group created.');
         await loadAcademics();
       } catch (err) {
@@ -1204,6 +1218,83 @@
       return;
     }
 
+    const selectAdminCgBtn = e.target.closest('[data-select-admin-cg-course]');
+    if (selectAdminCgBtn) {
+      const ac = adminState.academics;
+      const courseId = selectAdminCgBtn.getAttribute('data-course-id') || null;
+      const code = selectAdminCgBtn.getAttribute('data-course-code') || '';
+      const name = selectAdminCgBtn.getAttribute('data-course-name') || '';
+      const fromDb = selectAdminCgBtn.getAttribute('data-from-db') === 'true';
+      ac.cgSelectedCourse = {
+        courseId: courseId || null,
+        code,
+        name,
+        fromDb,
+      };
+      ac.cgCourseQuery = '';
+      ac.cgCourseDropdownOpen = false;
+      if (!ac.cgTitleDraft) {
+        ac.cgTitleDraft = `${code} - ${name}`;
+      }
+      rerender();
+      return;
+    }
+
+    if (e.target.closest('#admin-cg-course-clear')) {
+      const ac = adminState.academics;
+      ac.cgSelectedCourse = null;
+      ac.cgCourseQuery = '';
+      ac.cgCourseDropdownOpen = true;
+      rerender();
+      document.getElementById('admin-cg-course-search')?.focus();
+      return;
+    }
+
+    if (
+      adminState.academics?.cgCourseDropdownOpen &&
+      !e.target.closest?.('[data-admin-cg-course-picker]')
+    ) {
+      adminState.academics.cgCourseDropdownOpen = false;
+      const listEl = document.getElementById('admin-cg-course-list');
+      if (listEl) listEl.classList.add('hidden');
+    }
+
+    const reviewEventBtn = e.target.closest('[data-review-event-proposal]');
+    if (reviewEventBtn) {
+      const eventId = reviewEventBtn.getAttribute('data-review-event-proposal');
+      const decision = reviewEventBtn.getAttribute('data-event-decision');
+      const key = `event-req-${eventId}`;
+      if (adminState.busyKeys.has(key)) return;
+      adminState.busyKeys.add(key);
+      rerender();
+      try {
+        const reviewNote = (adminState.eventNotes[eventId] || '').trim() || null;
+        await window.DataService.reviewAdminEvent(eventId, {
+          status: decision,
+          reviewNote,
+        });
+        toast(
+          decision === 'APPROVED'
+            ? 'Event approved and published to the calendar.'
+            : 'Event rejected.'
+        );
+        if (decision === 'APPROVED' && window.DashboardApp?.state) {
+          window.DataService.getEvents()
+            .then((evs) => {
+              window.DashboardApp.state.events = evs || [];
+            })
+            .catch(() => {});
+        }
+        await loadActiveTab();
+      } catch (err) {
+        toast(err?.message || 'Unable to review event.', true);
+      } finally {
+        adminState.busyKeys.delete(key);
+        rerender();
+      }
+      return;
+    }
+
     const reviewClubBtn = e.target.closest('[data-review-club-proposal]');
     if (reviewClubBtn) {
       const requestId = reviewClubBtn.getAttribute('data-review-club-proposal');
@@ -1415,6 +1506,28 @@
     if (e.target.id === 'support-kb-content-input') {
       adminState.support.kbContent = e.target.value;
     }
+    if (e.target.id === 'admin-cg-course-search') {
+      const ac = adminState.academics;
+      ac.cgCourseQuery = e.target.value;
+      ac.cgCourseDropdownOpen = true;
+      const listEl = document.getElementById('admin-cg-course-list');
+      if (listEl && A.renderAdminCgCourseOptions) {
+        listEl.innerHTML = A.renderAdminCgCourseOptions(ac.cgCourseQuery);
+        listEl.classList.remove('hidden');
+      }
+    }
+    if (e.target.id === 'admin-cg-title') {
+      adminState.academics.cgTitleDraft = e.target.value;
+    }
+    if (e.target.id === 'admin-cg-semester') {
+      adminState.academics.cgSemesterDraft = e.target.value;
+    }
+    if (e.target.id === 'admin-cg-year') {
+      adminState.academics.cgYearDraft = e.target.value;
+    }
+    if (e.target.id === 'admin-cg-desc') {
+      adminState.academics.cgDescDraft = e.target.value;
+    }
     if (e.target.id === 'support-kb-search-input') {
       adminState.support.kbSearchQuery = e.target.value;
     }
@@ -1425,6 +1538,10 @@
     const clubNoteId = e.target.getAttribute?.('data-club-note');
     if (clubNoteId) {
       adminState.clubNotes[clubNoteId] = e.target.value;
+    }
+    const eventNoteId = e.target.getAttribute?.('data-event-review-note');
+    if (eventNoteId) {
+      adminState.eventNotes[eventNoteId] = e.target.value;
     }
     const courseReqNoteId = e.target.getAttribute?.('data-course-req-note');
     if (courseReqNoteId) {
@@ -1502,6 +1619,10 @@
     }
     if (e.target.id === 'admin-clubs-status-filter') {
       adminState.clubStatus = e.target.value;
+      loadClubsAndAppeals();
+    }
+    if (e.target.id === 'admin-events-status-filter') {
+      adminState.eventStatus = e.target.value;
       loadClubsAndAppeals();
     }
     if (e.target.id === 'admin-course-requests-status-filter') {
@@ -1636,6 +1757,18 @@
       }, 60);
     }
     dragTabsState = null;
+  });
+
+  document.addEventListener('focusin', (e) => {
+    if (e.target && e.target.id === 'admin-cg-course-search') {
+      const ac = adminState.academics;
+      ac.cgCourseDropdownOpen = true;
+      const listEl = document.getElementById('admin-cg-course-list');
+      if (listEl && A.renderAdminCgCourseOptions) {
+        listEl.innerHTML = A.renderAdminCgCourseOptions(ac.cgCourseQuery || '');
+        listEl.classList.remove('hidden');
+      }
+    }
   });
 
   window.addEventListener('resize', () => {

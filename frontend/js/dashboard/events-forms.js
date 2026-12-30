@@ -681,12 +681,17 @@
           clubId,
           classGroupId,
         });
-        state.events = [...state.events, created].sort(
-          (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
-        );
+        state.myEvents = [created, ...(state.myEvents || [])];
+        if (created.status === 'PENDING') {
+          showToast('Your event has been submitted and is pending admin approval.');
+        } else {
+          state.events = [...state.events, created].sort(
+            (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
+          );
+          showToast(`Event "${created.title}" published to the calendar.`);
+        }
         state.showEventForm = false;
         state.eventDraft = null;
-        showToast(`Event "${created.title}" added to the calendar.`);
       } catch (err) {
         state.eventFormError =
           err?.details?.[0]?.issue || err?.message || 'Unable to create event.';
@@ -1370,6 +1375,9 @@
           .sort(
             (a, b) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime()
           );
+        state.myEvents = (state.myEvents || []).map((ev) =>
+          ev.eventId === modal.eventId ? { ...ev, ...updated } : ev
+        );
         if (state.clubDetail?.events) {
           state.clubDetail.events = state.clubDetail.events.map((ev) =>
             ev.eventId === modal.eventId ? { ...ev, ...updated } : ev

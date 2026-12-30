@@ -25,6 +25,20 @@
       description: '',
     };
 
+    const isAdmin = state.user?.role === 'ADMIN';
+    const mySubmittedEvents = (state.myEvents || []).filter(
+      (ev) => ev.status === 'PENDING' || ev.status === 'REJECTED'
+    );
+    const getEventStatusBadge = (status) => {
+      if (status === 'PENDING') {
+        return `<span class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">Pending Approval</span>`;
+      }
+      if (status === 'REJECTED') {
+        return `<span class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-red-50 text-red-700 border border-red-200">Rejected</span>`;
+      }
+      return `<span class="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200">Approved</span>`;
+    };
+
     return `
       <div class="space-y-5">
         <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -42,7 +56,17 @@
           state.showEventForm
             ? `
           <form id="create-event-form" novalidate class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 space-y-4">
-            <h2 class="text-base font-bold text-slate-900">Schedule a New Event</h2>
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="text-base font-bold text-slate-900">Schedule a New Event</h2>
+            </div>
+            ${
+              !isAdmin
+                ? `<div class="p-3 rounded-lg bg-amber-50 border border-amber-200 text-amber-800 text-xs flex items-center gap-2">
+                    <i data-lucide="clock" class="w-4 h-4 shrink-0"></i>
+                    <span>Student-created events are reviewed by an administrator before appearing on the public calendar.</span>
+                  </div>`
+                : ''
+            }
             ${
               state.eventFormError
                 ? `<div role="alert" class="p-3 rounded-lg bg-red-50 border border-red-200 text-red-700 text-xs">${escapeHtml(state.eventFormError)}</div>`
@@ -111,10 +135,63 @@
                 Cancel
               </button>
               <button type="submit" ${state.isSubmittingEvent ? 'disabled' : ''} class="bg-brand-700 hover:bg-brand-800 disabled:opacity-60 text-inverse text-sm font-semibold px-4 min-h-10 rounded-lg cursor-pointer">
-                ${state.isSubmittingEvent ? 'Creating…' : 'Publish Event'}
+                ${state.isSubmittingEvent ? 'Submitting…' : isAdmin ? 'Publish Event' : 'Submit for Approval'}
               </button>
             </div>
           </form>
+        `
+            : ''
+        }
+
+        ${
+          mySubmittedEvents.length > 0
+            ? `
+          <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-5 space-y-3">
+            <div class="flex items-center justify-between gap-2">
+              <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <i data-lucide="inbox" class="w-4 h-4 text-brand-600"></i>
+                <span>My Event Submissions</span>
+              </h2>
+              <span class="text-xs text-slate-500">${mySubmittedEvents.length}</span>
+            </div>
+            <ul class="space-y-3">
+              ${mySubmittedEvents
+                .map(
+                  (ev) => `
+                <li class="p-4 rounded-xl bg-surface-2 border border-line flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div class="space-y-1">
+                    <div class="flex flex-wrap items-center gap-2">
+                      <span class="text-xs font-bold text-brand-700">${escapeHtml(getEventOwnerLabel(ev))}</span>
+                      ${getEventStatusBadge(ev.status)}
+                    </div>
+                    <h3 class="text-sm font-bold text-slate-900">${escapeHtml(ev.title)}</h3>
+                    ${ev.description ? `<p class="text-xs text-slate-600">${escapeHtml(ev.description)}</p>` : ''}
+                    <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                      <span>${formatEventDate(ev.startTime)} – ${formatTimeShort(ev.endTime)}</span>
+                      ${ev.location ? `<span>· ${escapeHtml(ev.location)}</span>` : ''}
+                    </div>
+                    ${
+                      ev.status === 'REJECTED' && ev.reviewNote
+                        ? `<p class="text-xs text-red-700 bg-red-50 border border-red-200 rounded-lg px-2.5 py-1.5 mt-1">Admin note: ${escapeHtml(ev.reviewNote)}</p>`
+                        : ''
+                    }
+                  </div>
+                  <div class="flex items-center gap-2 shrink-0">
+                    <button type="button" data-edit-event="${escapeHtml(ev.eventId)}" class="inline-flex items-center justify-center gap-1 font-semibold rounded-lg border border-line bg-surface-1 hover:bg-surface-3 text-slate-700 text-xs px-3 min-h-9 cursor-pointer">
+                      <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                      <span>Edit</span>
+                    </button>
+                    <button type="button" data-delete-event="${escapeHtml(ev.eventId)}" class="inline-flex items-center justify-center gap-1 font-semibold rounded-lg border border-red-200 bg-red-50 hover:bg-red-100 text-red-700 text-xs px-3 min-h-9 cursor-pointer">
+                      <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                      <span>Delete</span>
+                    </button>
+                  </div>
+                </li>
+              `
+                )
+                .join('')}
+            </ul>
+          </div>
         `
             : ''
         }

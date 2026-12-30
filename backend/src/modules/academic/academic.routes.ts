@@ -24,6 +24,7 @@ import {
   MASTER_COURSE_CATALOG,
   cleanCourseCode,
   normalizeCourseCode,
+  resolveDepartmentCodeForCourseCode,
 } from './course-catalog.js';
 
 export const departmentsRouter = Router();
@@ -43,13 +44,20 @@ const createCourseSchema = z.object({
   creditHours: z.number().int().min(1).max(12).default(3),
 });
 
-const createClassGroupSchema = z.object({
-  courseId: z.string().uuid('Course ID must be a valid UUID'),
-  title: z.string().trim().min(2).max(150),
-  semester: z.string().trim().min(2).max(50),
-  academicYear: z.number().int().min(2020).max(2100),
-  description: z.string().max(2000).optional().nullable(),
-});
+const createClassGroupSchema = z
+  .object({
+    courseId: z.string().uuid('Course ID must be a valid UUID').optional(),
+    courseCode: z.string().trim().min(2).max(50).optional(),
+    courseName: z.string().trim().min(2).max(150).optional(),
+    title: z.string().trim().min(2).max(150),
+    semester: z.string().trim().min(2).max(50),
+    academicYear: z.number().int().min(2020).max(2100),
+    description: z.string().max(2000).optional().nullable(),
+  })
+  .refine((d) => Boolean(d.courseId || d.courseCode), {
+    message: 'Either courseId or courseCode is required.',
+    path: ['courseId'],
+  });
 
 const createCourseGroupRequestSchema = z.object({
   courseCode: z
@@ -798,48 +806,137 @@ classGroupsRouter.post(
   validate({ body: createClassGroupSchema }),
   async (req: Request, res: Response, next: NextFunction) => {
     try {
-      const { courseId, title, semester, academicYear, description } = req.body;
+      const {
+        courseId: rawCourseId,
+        courseCode: rawCourseCode,
+        courseName: rawCourseName,
+        title,
+        semester,
+        academicYear,
+        description,
+      } = req.body;
 
-      const courseRes = await db.query<{
-        course_id: string;
-        course_code: string;
-        course_name: string;
-      }>(
-        'SELECT course_id, course_code, course_name FROM courses WHERE course_id = $1',
-        [courseId]
-      );
-      if (courseRes.rowCount === 0) {
-        throw new ValidationError('Course does not exist.', [
-          { field: 'courseId', issue: 'Course ID not found' },
-        ]);
-      }
+      const created = await db.withTransaction(async (tx) => {
+        let course: {
+          course_id: string;
+          course_code: string;
+          course_name: string;
+        };
 
-      const inserted = await db.query<{
-        group_id: string;
-        course_id: string;
-        title: string;
-        semester: string;
-        academic_year: number;
-        description: string | null;
-        status: ClassGroupStatus;
-        created_at: Date | string;
-        updated_at: Date | string;
-      }>(
-        `INSERT INTO class_group (course_id, created_by, title, semester, academic_year, description, status)
-         VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE')
-         RETURNING group_id, course_id, title, semester, academic_year, description, status, created_at, updated_at`,
-        [
-          courseId,
-          req.user!.userId,
-          title,
-          semester,
-          academicYear,
-          description ?? null,
-        ]
-      );
+        if (rawCourseId) {
+          const courseRes = await tx.query<{
+            course_id: string;
+            course_code: string;
+            course_name: string;
+          }>(
+            'SELECT course_id, course_code, course_name FROM courses WHERE course_id = $1',
+            [rawCourseId]
+          );
+          if (courseRes.rowCount === 0) {
+            throw new ValidationError('Course does not exist.', [
+              { field: 'courseId', issue: 'Course ID not found' },
+            ]);
+          }
+          course = courseRes.rows[0];
+        } else {
+          const formattedCode = cleanCourseCode(rawCourseCode);
+          const normCode = normalizeCourseCode(formattedCode);
+          if (normCode.length < 2) {
+            throw new ValidationError(
+              'Course code must contain at least 2 letters or numbers.',
+              [{ field: 'courseCode', issue: 'Invalid course code' }]
+            );
+          }
 
-      const g = inserted.rows[0];
-      const c = courseRes.rows[0];
+          const existingCourse = await tx.query<{
+            course_id: string;
+            course_code: string;
+            course_name: string;
+          }>(
+            `SELECT course_id, course_code, course_name
+             FROM courses
+             WHERE REGEXP_REPLACE(UPPER(course_code), '[^A-Z0-9]', '', 'g') = $1
+             LIMIT 1`,
+            [normCode]
+          );
+
+          if (existingCourse.rowCount > 0) {
+            course = existingCourse.rows[0];
+          } else {
+            const catalogMatch = MASTER_COURSE_CATALOG.find(
+              (item) => item.normalizedCode === normCode
+            );
+            const resolvedName =
+              (typeof rawCourseName === 'string' && rawCourseName.trim()) ||
+              catalogMatch?.name ||
+              '';
+            if (resolvedName.length < 2) {
+              throw new ValidationError(
+                'Course name is required when adding a new course.',
+                [{ field: 'courseName', issue: 'Course name is required' }]
+              );
+            }
+
+            const deptCode = resolveDepartmentCodeForCourseCode(formattedCode);
+            const mappedDept = await tx.query<{ department_id: string }>(
+              'SELECT department_id FROM departments WHERE UPPER(code) = UPPER($1) LIMIT 1',
+              [deptCode]
+            );
+            let resolvedDeptId = mappedDept.rows[0]?.department_id ?? null;
+            if (!resolvedDeptId) {
+              const fallbackDept = await tx.query<{ department_id: string }>(
+                'SELECT department_id FROM departments ORDER BY name ASC LIMIT 1'
+              );
+              resolvedDeptId = fallbackDept.rows[0]?.department_id ?? null;
+            }
+            if (!resolvedDeptId) {
+              throw new ValidationError(
+                'No academic department is available to assign this course.'
+              );
+            }
+
+            const insertedCourse = await tx.query<{
+              course_id: string;
+              course_code: string;
+              course_name: string;
+            }>(
+              `INSERT INTO courses (department_id, course_code, course_name, credit_hours)
+               VALUES ($1, $2, $3, 3)
+               RETURNING course_id, course_code, course_name`,
+              [resolvedDeptId, catalogMatch?.code || formattedCode, resolvedName]
+            );
+            course = insertedCourse.rows[0];
+          }
+        }
+
+        const inserted = await tx.query<{
+          group_id: string;
+          course_id: string;
+          title: string;
+          semester: string;
+          academic_year: number;
+          description: string | null;
+          status: ClassGroupStatus;
+          created_at: Date | string;
+          updated_at: Date | string;
+        }>(
+          `INSERT INTO class_group (course_id, created_by, title, semester, academic_year, description, status)
+           VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE')
+           RETURNING group_id, course_id, title, semester, academic_year, description, status, created_at, updated_at`,
+          [
+            course.course_id,
+            req.user!.userId,
+            title,
+            semester,
+            academicYear,
+            description ?? null,
+          ]
+        );
+
+        return { g: inserted.rows[0], c: course };
+      });
+
+      const { g, c } = created;
       return sendCreated(res, {
         groupId: g.group_id,
         courseId: g.course_id,

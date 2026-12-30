@@ -15,6 +15,8 @@ export type ClubRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
 export type ClubJoinStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
 
+export type EventStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
 export type PostType = 'GENERAL' | 'ACADEMIC' | 'CLUB_EVENT';
 
 export type PostVisibility = 'PUBLIC' | 'CLASS_GROUP' | 'CLUB';
@@ -486,6 +488,18 @@ export interface CampusEvent {
   endTime: string;
   goingCount: number;
   isGoing: boolean;
+  status?: EventStatus;
+  reviewedBy?: string | null;
+  reviewNote?: string | null;
+  reviewedAt?: string | null;
+  creator?: {
+    userId: string;
+    fullName: string;
+    username: string;
+    universityEmail?: string;
+    avatarUrl?: string | null;
+    departmentCode?: string | null;
+  } | null;
   createdAt?: string;
 }
 

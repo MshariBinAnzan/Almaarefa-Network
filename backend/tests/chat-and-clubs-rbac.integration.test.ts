@@ -272,7 +272,7 @@ describe('Chat, Bookmarks, Club RBAC & File Permissions Integration Suite', () =
         });
       expect(badTitle.status).toBe(422);
 
-      // General campus event (no clubId required)
+      // General campus event (no clubId required) — created PENDING for student
       const generalEv = await request(app)
         .post('/api/v1/events')
         .set('Authorization', `Bearer ${studentAccessToken}`)
@@ -286,8 +286,9 @@ describe('Chat, Bookmarks, Club RBAC & File Permissions Integration Suite', () =
       expect(generalEv.status).toBe(201);
       expect(generalEv.body.data.clubId).toBeNull();
       expect(generalEv.body.data.title).toBe('Finals Study Group');
+      expect(generalEv.body.data.status).toBe('PENDING');
 
-      // Course-linked event
+      // Course-linked event — created PENDING for student
       const courseEv = await request(app)
         .post('/api/v1/events')
         .set('Authorization', `Bearer ${studentAccessToken}`)
@@ -300,18 +301,157 @@ describe('Chat, Bookmarks, Club RBAC & File Permissions Integration Suite', () =
         });
       expect(courseEv.status).toBe(201);
       expect(courseEv.body.data.classGroupId).toBe(SEED_IDS.classGroupCs312);
+      expect(courseEv.body.data.status).toBe('PENDING');
 
-      // Both appear in GET /api/v1/events
+      // Pending events are NOT visible in public GET /api/v1/events
+      const beforeApproveEvs = await request(app)
+        .get('/api/v1/events')
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(beforeApproveEvs.status).toBe(200);
+      expect(
+        beforeApproveEvs.body.data.some(
+          (e: { eventId: string }) => e.eventId === generalEv.body.data.eventId
+        )
+      ).toBe(false);
+
+      // Creator sees both PENDING submissions in GET /api/v1/events/mine
+      const myEvs = await request(app)
+        .get('/api/v1/events/mine')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(myEvs.status).toBe(200);
+      expect(myEvs.body.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            eventId: generalEv.body.data.eventId,
+            status: 'PENDING',
+          }),
+          expect.objectContaining({
+            eventId: courseEv.body.data.eventId,
+            status: 'PENDING',
+          }),
+        ])
+      );
+
+      // Non-admin gets 403 on admin event listing & approval routes
+      const nonAdminList = await request(app)
+        .get('/api/v1/admin/events')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(nonAdminList.status).toBe(403);
+
+      const nonAdminReview = await request(app)
+        .patch(`/api/v1/admin/events/${generalEv.body.data.eventId}`)
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ status: 'APPROVED' });
+      expect(nonAdminReview.status).toBe(403);
+
+      // Admin sees pending events and approves both
+      const adminList = await request(app)
+        .get('/api/v1/admin/events?status=PENDING')
+        .set('Authorization', `Bearer ${adminAccessToken}`);
+      expect(adminList.status).toBe(200);
+      expect(adminList.body.data.length).toBeGreaterThanOrEqual(2);
+
+      const app1 = await request(app)
+        .patch(`/api/v1/admin/events/${generalEv.body.data.eventId}`)
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({ status: 'APPROVED' });
+      expect(app1.status).toBe(200);
+      expect(app1.body.data.status).toBe('APPROVED');
+
+      const app2 = await request(app)
+        .patch(`/api/v1/admin/events/${courseEv.body.data.eventId}`)
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({ status: 'APPROVED' });
+      expect(app2.status).toBe(200);
+      expect(app2.body.data.status).toBe('APPROVED');
+
+      // Both now appear in public GET /api/v1/events
       const allEvs = await request(app)
         .get('/api/v1/events')
         .set('Authorization', `Bearer ${studentAccessToken}`);
       expect(allEvs.status).toBe(200);
       expect(allEvs.body.data).toEqual(
         expect.arrayContaining([
-          expect.objectContaining({ title: 'Finals Study Group' }),
+          expect.objectContaining({
+            title: 'Finals Study Group',
+            status: 'APPROVED',
+          }),
           expect.objectContaining({
             title: 'CS312 Lab Review',
             classGroupId: SEED_IDS.classGroupCs312,
+            status: 'APPROVED',
+          }),
+        ])
+      );
+    });
+
+    it('Publishes admin-created events immediately and hides rejected student events with reviewNote', async () => {
+      const adminEv = await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({
+          title: 'Official Orientation Day',
+          description: 'University-wide orientation hosted by administration.',
+          location: 'Main Auditorium',
+          startTime: '2026-12-20T09:00:00.000Z',
+          endTime: '2026-12-20T12:00:00.000Z',
+        });
+      expect(adminEv.status).toBe(201);
+      expect(adminEv.body.data.status).toBe('APPROVED');
+
+      const rejEv = await request(app)
+        .post('/api/v1/events')
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({
+          title: 'Unapproved Off-Campus Gathering',
+          location: 'Outside Campus',
+          startTime: '2026-12-22T14:00:00.000Z',
+          endTime: '2026-12-22T16:00:00.000Z',
+        });
+      expect(rejEv.status).toBe(201);
+      expect(rejEv.body.data.status).toBe('PENDING');
+
+      const statsBefore = await request(app)
+        .get('/api/v1/admin/stats')
+        .set('Authorization', `Bearer ${adminAccessToken}`);
+      expect(statsBefore.status).toBe(200);
+      expect(statsBefore.body.data.pendingEventRequests).toBeGreaterThanOrEqual(1);
+
+      const rejRes = await request(app)
+        .patch(`/api/v1/admin/events/${rejEv.body.data.eventId}`)
+        .set('Authorization', `Bearer ${adminAccessToken}`)
+        .send({
+          status: 'REJECTED',
+          reviewNote: 'Events must be hosted inside campus venues.',
+        });
+      expect(rejRes.status).toBe(200);
+      expect(rejRes.body.data.status).toBe('REJECTED');
+
+      const publicEvs = await request(app)
+        .get('/api/v1/events')
+        .set('Authorization', `Bearer ${sarahAccessToken}`);
+      expect(publicEvs.status).toBe(200);
+      expect(
+        publicEvs.body.data.some(
+          (e: { eventId: string }) => e.eventId === adminEv.body.data.eventId
+        )
+      ).toBe(true);
+      expect(
+        publicEvs.body.data.some(
+          (e: { eventId: string }) => e.eventId === rejEv.body.data.eventId
+        )
+      ).toBe(false);
+
+      const mineRes = await request(app)
+        .get('/api/v1/events/mine')
+        .set('Authorization', `Bearer ${studentAccessToken}`);
+      expect(mineRes.status).toBe(200);
+      expect(mineRes.body.data).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            eventId: rejEv.body.data.eventId,
+            status: 'REJECTED',
+            reviewNote: 'Events must be hosted inside campus venues.',
           }),
         ])
       );

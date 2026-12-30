@@ -14,22 +14,26 @@
 
   async function loadClubsAndAppeals() {
     adminState.clubRequestsLoading = true;
+    adminState.eventRequestsLoading = true;
     adminState.appealsLoading = true;
     rerender();
     try {
-      const [clubs, appealsRes] = await Promise.all([
+      const [clubs, events, appealsRes] = await Promise.all([
         window.DataService.getAdminClubRequests(adminState.clubStatus, 1, 50),
+        window.DataService.getAdminEvents(adminState.eventStatus, 1, 50),
         window.DataService.getAdminAppeals({
           status: adminState.appealsStatus,
           limit: 50,
         }),
       ]);
       adminState.clubRequests = clubs || [];
+      adminState.eventRequests = events || [];
       adminState.appeals = appealsRes.items || [];
     } catch (err) {
       toast(err?.message || 'Unable to load requests and appeals.', true);
     } finally {
       adminState.clubRequestsLoading = false;
+      adminState.eventRequestsLoading = false;
       adminState.appealsLoading = false;
       rerender();
     }
@@ -132,8 +136,100 @@
 
 
   function renderClubsAndAppealsTab() {
+    const formatEventOwner = (ev) =>
+      ev?.club?.name || ev?.clubName || ev?.classGroupTitle || 'General Campus Event';
+    const formatEventWhen = (ev) => {
+      try {
+        const s = new Date(ev.startTime);
+        const e = new Date(ev.endTime);
+        const dateStr = window.Validators.formatEventDate(ev.startTime);
+        const endStr = Number.isNaN(e.getTime())
+          ? ''
+          : e.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+        return Number.isNaN(s.getTime()) ? '' : `${dateStr}${endStr ? ` – ${endStr}` : ''}`;
+      } catch {
+        return '';
+      }
+    };
+
     return `
       <div class="space-y-5">
+        <!-- Student Event Approvals -->
+        <div class="campus-card bg-surface-1 rounded-2xl border border-line shadow-sm p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-sm font-bold text-slate-900">Student Event Approvals</h2>
+              <p class="text-xs text-slate-500">Review student-submitted events before they appear on the public Campus Event Calendar.</p>
+            </div>
+            <select id="admin-events-status-filter" class="text-xs bg-surface-2 border border-line rounded-xl px-3 min-h-9 font-semibold text-slate-700">
+              <option value="PENDING" ${adminState.eventStatus === 'PENDING' ? 'selected' : ''}>Pending</option>
+              <option value="APPROVED" ${adminState.eventStatus === 'APPROVED' ? 'selected' : ''}>Approved</option>
+              <option value="REJECTED" ${adminState.eventStatus === 'REJECTED' ? 'selected' : ''}>Rejected</option>
+              <option value="ALL" ${adminState.eventStatus === 'ALL' ? 'selected' : ''}>All</option>
+            </select>
+          </div>
+          ${
+            adminState.eventRequestsLoading
+              ? renderSkeletonList(2)
+              : adminState.eventRequests.length === 0
+              ? `<p class="text-xs text-slate-500 py-6 text-center">No student events match this filter.</p>`
+              : `<div class="space-y-3">
+                  ${adminState.eventRequests
+                    .map((ev) => {
+                      const busy = adminState.busyKeys.has(`event-req-${ev.eventId}`);
+                      const noteVal = adminState.eventNotes[ev.eventId] || '';
+                      const badgeCls =
+                        ev.status === 'PENDING'
+                          ? 'bg-amber-50 text-amber-800 border-amber-200'
+                          : ev.status === 'REJECTED'
+                          ? 'bg-red-50 text-red-700 border-red-200'
+                          : 'bg-emerald-50 text-emerald-700 border-emerald-200';
+                      return `
+                        <div class="p-4 rounded-xl bg-surface-2 border border-line space-y-3">
+                          <div class="flex flex-wrap items-center gap-2">
+                            <span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200">${escapeHtml(formatEventOwner(ev))}</span>
+                            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full border ${badgeCls}">${escapeHtml(ev.status)}</span>
+                            <span class="text-[11px] text-slate-500">${escapeHtml(formatEventWhen(ev))}</span>
+                            ${ev.location ? `<span class="text-[11px] text-slate-500">· ${escapeHtml(ev.location)}</span>` : ''}
+                          </div>
+                          <h3 class="text-sm font-bold text-slate-900">${escapeHtml(ev.title)}</h3>
+                          ${ev.description ? `<p dir="auto" class="text-xs text-slate-700 leading-relaxed whitespace-pre-line">${escapeHtml(ev.description)}</p>` : ''}
+                          <p class="text-[11px] text-slate-500">
+                            Submitted by ${renderClickableStudentLink(ev.creator, 'Student')} (@${escapeHtml(ev.creator?.username || 'student')})
+                          </p>
+                          ${
+                            ev.status === 'PENDING'
+                              ? `<div class="flex flex-col sm:flex-row gap-2 pt-2 border-t border-line">
+                                  <input
+                                    type="text"
+                                    data-event-review-note="${escapeHtml(ev.eventId)}"
+                                    value="${escapeHtml(noteVal)}"
+                                    placeholder="Optional review note (shown to creator if rejected)…"
+                                    class="flex-1 text-xs bg-surface-1 border border-line rounded-xl px-3 py-2 outline-none focus:border-brand-500"
+                                  />
+                                  <div class="flex items-center gap-2 shrink-0">
+                                    <button type="button" data-review-event-proposal="${escapeHtml(ev.eventId)}" data-event-decision="APPROVED" ${busy ? 'disabled' : ''} class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-inverse text-xs font-semibold px-3.5 min-h-9 rounded-xl cursor-pointer">
+                                      <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                                      <span>Approve</span>
+                                    </button>
+                                    <button type="button" data-review-event-proposal="${escapeHtml(ev.eventId)}" data-event-decision="REJECTED" ${busy ? 'disabled' : ''} class="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-inverse text-xs font-semibold px-3.5 min-h-9 rounded-xl cursor-pointer">
+                                      <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                                      <span>Reject</span>
+                                    </button>
+                                  </div>
+                                </div>`
+                              : ev.reviewNote
+                              ? `<p class="text-[11px] text-slate-500">Review note: ${escapeHtml(ev.reviewNote)}</p>`
+                              : ''
+                          }
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>`
+          }
+        </div>
+
         <!-- Support & Privilege Reinstatement Appeals -->
         <div class="campus-card bg-surface-1 rounded-2xl border border-line shadow-sm p-5 space-y-4">
           <div class="flex flex-wrap items-center justify-between gap-3">
@@ -280,6 +376,93 @@
         </div>
       </div>
     `;
+  }
+
+  function getMergedAdminCourses() {
+    const ac = adminState.academics;
+    const catalog = window.MasterCourseCatalog;
+    const norm = (v) =>
+      catalog?.normalizeCourseCode
+        ? catalog.normalizeCourseCode(v)
+        : String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+    const byNorm = new Map();
+    for (const c of ac.courses || []) {
+      const key = norm(c.courseCode);
+      if (!key) continue;
+      byNorm.set(key, {
+        courseId: c.courseId,
+        code: c.courseCode,
+        name: c.courseName,
+        normalizedCode: key,
+        label: `${c.courseCode} - ${c.courseName}`,
+        fromDb: true,
+      });
+    }
+    for (const item of catalog?.COURSES || []) {
+      const key = item.normalizedCode || norm(item.code);
+      if (!key || byNorm.has(key)) continue;
+      byNorm.set(key, {
+        courseId: null,
+        code: item.code,
+        name: item.name,
+        normalizedCode: key,
+        label: item.label || `${item.code} - ${item.name}`,
+        fromDb: false,
+      });
+    }
+
+    return Array.from(byNorm.values()).sort((a, b) =>
+      String(a.code || '').localeCompare(String(b.code || ''), 'en', {
+        sensitivity: 'base',
+      })
+    );
+  }
+
+  function renderAdminCgCourseOptions(query = '') {
+    const merged = getMergedAdminCourses();
+    const catalog = window.MasterCourseCatalog;
+    const matches = catalog?.filterCourses
+      ? catalog.filterCourses(query, merged)
+      : merged.filter((item) => {
+          const q = String(query || '').trim().toLowerCase();
+          if (!q) return true;
+          return (
+            String(item.code || '').toLowerCase().includes(q) ||
+            String(item.name || '').toLowerCase().includes(q)
+          );
+        });
+
+    if (matches.length === 0) {
+      return `<div class="px-3 py-3 text-xs text-slate-500 text-center">No matching courses found.</div>`;
+    }
+
+    return matches
+      .slice(0, 80)
+      .map(
+        (c) => `
+          <button
+            type="button"
+            data-select-admin-cg-course
+            data-course-id="${escapeHtml(c.courseId || '')}"
+            data-course-code="${escapeHtml(c.code)}"
+            data-course-name="${escapeHtml(c.name)}"
+            data-from-db="${c.fromDb ? 'true' : 'false'}"
+            class="w-full px-3 py-2 text-start hover:bg-brand-50 flex items-center justify-between gap-2 text-xs transition-colors cursor-pointer"
+          >
+            <div class="min-w-0">
+              <span class="font-bold text-slate-900">${escapeHtml(c.code)}</span>
+              <span class="text-slate-600"> — ${escapeHtml(c.name)}</span>
+            </div>
+            <span class="text-[10px] font-semibold px-1.5 py-0.5 rounded-full border shrink-0 ${
+              c.fromDb
+                ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                : 'bg-surface-2 text-slate-500 border-line'
+            }">${c.fromDb ? 'In DB' : 'Catalog'}</span>
+          </button>
+        `
+      )
+      .join('');
   }
 
   function renderAcademicsTab() {
@@ -445,22 +628,43 @@
           <div class="campus-card bg-surface-1 rounded-2xl border border-line shadow-sm p-5 space-y-4">
             <h3 class="text-sm font-bold text-slate-900">Class Groups (${ac.classGroups.length})</h3>
             <form id="admin-create-classgroup-form" class="space-y-2.5 p-3 rounded-xl bg-surface-2 border border-line">
-              <select id="admin-cg-course" required class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-1 outline-none focus:border-brand-500">
-                <option value="">Select course…</option>
-                ${ac.courses
-                  .map(
-                    (c) =>
-                      `<option value="${escapeHtml(c.courseId)}">${escapeHtml(c.courseCode)} — ${escapeHtml(c.courseName)}</option>`
-                  )
-                  .join('')}
-              </select>
-              <input id="admin-cg-title" type="text" required minlength="2" maxlength="150" placeholder="Group title (e.g. Section A — Fall)" class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-1 outline-none focus:border-brand-500" />
-              <div class="grid grid-cols-2 gap-2">
-                <input id="admin-cg-semester" type="text" required minlength="2" maxlength="50" value="Fall" placeholder="Semester" class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-1 outline-none focus:border-brand-500" />
-                <input id="admin-cg-year" type="number" required min="2020" max="2100" value="${new Date().getFullYear()}" class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-1 outline-none focus:border-brand-500" />
+              <div class="relative" data-admin-cg-course-picker>
+                ${
+                  ac.cgSelectedCourse
+                    ? `<div class="w-full px-3 py-2 text-xs rounded-lg border border-brand-300 bg-brand-50/70 flex items-center justify-between gap-2">
+                        <div class="min-w-0">
+                          <span class="font-bold text-brand-900">${escapeHtml(ac.cgSelectedCourse.code)}</span>
+                          <span class="text-slate-700"> — ${escapeHtml(ac.cgSelectedCourse.name)}</span>
+                        </div>
+                        <button type="button" id="admin-cg-course-clear" aria-label="Change selected course" class="text-[11px] font-semibold text-brand-700 hover:underline shrink-0 cursor-pointer">
+                          Change
+                        </button>
+                      </div>`
+                    : `<div class="relative">
+                        <input
+                          id="admin-cg-course-search"
+                          type="search"
+                          autocomplete="off"
+                          value="${escapeHtml(ac.cgCourseQuery || '')}"
+                          placeholder="Search all Almaarefa courses (e.g. BUSN 201, COMP 111)…"
+                          class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-1 outline-none focus:border-brand-500"
+                        />
+                        <div
+                          id="admin-cg-course-list"
+                          class="${ac.cgCourseDropdownOpen ? '' : 'hidden '}absolute z-30 mt-1 w-full max-h-60 overflow-y-auto bg-surface-1 border border-line rounded-xl shadow-lg divide-y divide-line"
+                        >
+                          ${renderAdminCgCourseOptions(ac.cgCourseQuery || '')}
+                        </div>
+                      </div>`
+                }
               </div>
-              <input id="admin-cg-desc" type="text" maxlength="2000" placeholder="Description (optional)" class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-1 outline-none focus:border-brand-500" />
-              <button type="submit" ${ac.submitting || ac.courses.length === 0 ? 'disabled' : ''} class="w-full bg-brand-700 hover:bg-brand-800 text-inverse text-xs font-semibold min-h-9 rounded-lg cursor-pointer disabled:opacity-60">Add Class Group</button>
+              <input id="admin-cg-title" type="text" required minlength="2" maxlength="150" value="${escapeHtml(ac.cgTitleDraft || '')}" placeholder="Group title (e.g. Section A — Fall)" class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-1 outline-none focus:border-brand-500" />
+              <div class="grid grid-cols-2 gap-2">
+                <input id="admin-cg-semester" type="text" required minlength="2" maxlength="50" value="${escapeHtml(ac.cgSemesterDraft || 'Fall')}" placeholder="Semester" class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-1 outline-none focus:border-brand-500" />
+                <input id="admin-cg-year" type="number" required min="2020" max="2100" value="${escapeHtml(String(ac.cgYearDraft || new Date().getFullYear()))}" class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-1 outline-none focus:border-brand-500" />
+              </div>
+              <input id="admin-cg-desc" type="text" maxlength="2000" value="${escapeHtml(ac.cgDescDraft || '')}" placeholder="Description (optional)" class="w-full px-3 py-2 text-xs rounded-lg border border-line bg-surface-1 outline-none focus:border-brand-500" />
+              <button type="submit" ${ac.submitting ? 'disabled' : ''} class="w-full bg-brand-700 hover:bg-brand-800 text-inverse text-xs font-semibold min-h-9 rounded-lg cursor-pointer disabled:opacity-60">Add Class Group</button>
             </form>
             <ul class="divide-y divide-line max-h-64 overflow-y-auto text-xs">
               ${
@@ -704,6 +908,8 @@
     loadWatchlist,
     loadAcademics,
     openDossierDrawer,
+    getMergedAdminCourses,
+    renderAdminCgCourseOptions,
     renderClubsAndAppealsTab,
     renderAcademicsTab,
     renderUsersTab,

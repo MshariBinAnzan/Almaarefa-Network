@@ -187,6 +187,7 @@
       feedbackSubmitting: false,
     },
     events: [],
+    myEvents: [],
     editEventModal: null,
     showMyClubRequests: false,
     myClubRequests: [],

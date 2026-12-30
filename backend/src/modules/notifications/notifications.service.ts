@@ -12,6 +12,7 @@ export interface CreateNotificationInput {
     | 'CAMPUS_ANNOUNCEMENT'
     | 'CLUB_REQUEST_UPDATE'
     | 'COURSE_GROUP_REQUEST_UPDATE'
+    | 'EVENT_REQUEST_UPDATE'
     | 'MODERATION_NOTICE'
     | 'NEW_FOLLOWER';
   title: string;
