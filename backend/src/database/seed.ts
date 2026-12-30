@@ -319,6 +319,16 @@ export async function seedDatabase(): Promise<void> {
       ]
     );
 
+    const deptRows = await tx.query<{ department_id: string; code: string }>(
+      `SELECT department_id, code FROM departments WHERE code IN ('CS', 'IS')`
+    );
+    const csDeptId =
+      deptRows.rows.find((d) => d.code === 'CS')?.department_id ??
+      SEED_IDS.deptCs;
+    const isDeptId =
+      deptRows.rows.find((d) => d.code === 'IS')?.department_id ??
+      SEED_IDS.deptIs;
+
     // 2. Courses
     await tx.query(
       `INSERT INTO courses (course_id, department_id, course_code, course_name, credit_hours)
@@ -326,15 +336,28 @@ export async function seedDatabase(): Promise<void> {
          ($1, $4, 'CS312', 'Database Systems', 3),
          ($2, $4, 'CS401', 'Software Engineering & Architecture', 3),
          ($3, $5, 'IS210', 'Systems Analysis and Design', 3)
-       ON CONFLICT (course_code) DO NOTHING`,
+       ON CONFLICT DO NOTHING`,
       [
         SEED_IDS.courseCs312,
         SEED_IDS.courseCs401,
         SEED_IDS.courseIs210,
-        SEED_IDS.deptCs,
-        SEED_IDS.deptIs,
+        csDeptId,
+        isDeptId,
       ]
     );
+
+    const courseRows = await tx.query<{
+      course_id: string;
+      course_code: string;
+    }>(
+      `SELECT course_id, course_code FROM courses WHERE course_code IN ('CS312', 'CS401')`
+    );
+    const cs312CourseId =
+      courseRows.rows.find((c) => c.course_code === 'CS312')?.course_id ??
+      SEED_IDS.courseCs312;
+    const cs401CourseId =
+      courseRows.rows.find((c) => c.course_code === 'CS401')?.course_id ??
+      SEED_IDS.courseCs401;
 
     // 3. Users & Profiles
     await tx.query(
@@ -344,7 +367,7 @@ export async function seedDatabase(): Promise<void> {
          ($2, 'leader@student.um.edu.sa', $6, 'CLUB_LEADER', TRUE, TRUE, TRUE),
          ($3, 'sarah@student.um.edu.sa', $7, 'STUDENT', TRUE, TRUE, TRUE),
          ($4, 'student@student.um.edu.sa', $7, 'STUDENT', TRUE, TRUE, TRUE)
-       ON CONFLICT (university_email) DO NOTHING`,
+       ON CONFLICT DO NOTHING`,
       [
         userIds.admin,
         userIds.leader,
@@ -356,6 +379,29 @@ export async function seedDatabase(): Promise<void> {
       ]
     );
 
+    const userRows = await tx.query<{
+      user_id: string;
+      university_email: string;
+    }>(
+      `SELECT user_id, LOWER(university_email) AS university_email
+       FROM users
+       WHERE LOWER(university_email) IN (
+         'admin@student.um.edu.sa',
+         'leader@student.um.edu.sa',
+         'sarah@student.um.edu.sa',
+         'student@student.um.edu.sa'
+       )`
+    );
+    const userByEmail = new Map(
+      userRows.rows.map((u) => [u.university_email, u.user_id])
+    );
+    const resolvedUserIds = {
+      admin: userByEmail.get('admin@student.um.edu.sa') ?? userIds.admin,
+      leader: userByEmail.get('leader@student.um.edu.sa') ?? userIds.leader,
+      sarah: userByEmail.get('sarah@student.um.edu.sa') ?? userIds.sarah,
+      student: userByEmail.get('student@student.um.edu.sa') ?? userIds.student,
+    };
+
     await tx.query(
       `INSERT INTO profiles (user_id, department_id, student_id, full_name, username, avatar_url, bio, academic_year)
        VALUES
@@ -363,21 +409,21 @@ export async function seedDatabase(): Promise<void> {
          ($2, $5, '202010111', 'Faisal Al-Otaibi', 'faisal_ai', NULL, 'President of AI & Robotics Club at Almaarefa University.', 4),
          ($3, $5, '202110555', 'Sarah Al-Ghamdi', 'sarah_g', NULL, 'Senior Computer Science student passionate about databases and backend systems.', 4),
          ($4, $5, '202210888', 'Mohammed Al-Qahtani', 'mohammed_cs', NULL, 'Computer Science student at Almaarefa University.', 3)
-       ON CONFLICT (user_id) DO NOTHING`,
+       ON CONFLICT DO NOTHING`,
       [
-        userIds.admin,
-        userIds.leader,
-        userIds.sarah,
-        userIds.student,
-        SEED_IDS.deptCs,
+        resolvedUserIds.admin,
+        resolvedUserIds.leader,
+        resolvedUserIds.sarah,
+        resolvedUserIds.student,
+        csDeptId,
       ]
     );
 
     for (const uid of [
-      userIds.admin,
-      userIds.leader,
-      userIds.sarah,
-      userIds.student,
+      resolvedUserIds.admin,
+      resolvedUserIds.leader,
+      resolvedUserIds.sarah,
+      resolvedUserIds.student,
     ]) {
       await notificationsService.ensurePreferences(uid, tx);
     }
@@ -392,9 +438,9 @@ export async function seedDatabase(): Promise<void> {
       [
         SEED_IDS.classGroupCs312,
         SEED_IDS.classGroupCs401,
-        SEED_IDS.courseCs312,
-        SEED_IDS.courseCs401,
-        userIds.admin,
+        cs312CourseId,
+        cs401CourseId,
+        resolvedUserIds.admin,
       ]
     );
 
@@ -404,7 +450,7 @@ export async function seedDatabase(): Promise<void> {
          ($1, $2, 'MEMBER'),
          ($1, $3, 'MEMBER')
        ON CONFLICT (group_id, user_id) DO NOTHING`,
-      [SEED_IDS.classGroupCs312, userIds.sarah, userIds.student]
+      [SEED_IDS.classGroupCs312, resolvedUserIds.sarah, resolvedUserIds.student]
     );
 
     // 5. Clubs & Memberships
@@ -413,9 +459,21 @@ export async function seedDatabase(): Promise<void> {
        VALUES
          ($1, $3, 'AI & Robotics Club', 'Technology', 'Exploring artificial intelligence, machine learning, and robotics projects at Almaarefa University.', 'https://storage.almaarefa.edu/clubs/ai.png', 'ACTIVE'),
          ($2, $3, 'Cybersecurity & Ethical Hacking Club', 'Technology', 'Hands-on CTF training, network defense workshops, and security awareness on campus.', 'https://storage.almaarefa.edu/clubs/cyber.png', 'ACTIVE')
-       ON CONFLICT (name) DO NOTHING`,
-      [SEED_IDS.clubAi, SEED_IDS.clubCyber, userIds.leader]
+       ON CONFLICT DO NOTHING`,
+      [SEED_IDS.clubAi, SEED_IDS.clubCyber, resolvedUserIds.leader]
     );
+
+    const clubRows = await tx.query<{ club_id: string; name: string }>(
+      `SELECT club_id, name FROM clubs
+       WHERE name IN ('AI & Robotics Club', 'Cybersecurity & Ethical Hacking Club')`
+    );
+    const clubAiId =
+      clubRows.rows.find((c) => c.name === 'AI & Robotics Club')?.club_id ??
+      SEED_IDS.clubAi;
+    const clubCyberId =
+      clubRows.rows.find(
+        (c) => c.name === 'Cybersecurity & Ethical Hacking Club'
+      )?.club_id ?? SEED_IDS.clubCyber;
 
     await tx.query(
       `INSERT INTO club_members (club_id, user_id, member_role, status)
@@ -424,7 +482,7 @@ export async function seedDatabase(): Promise<void> {
          ($1, $3, 'MEMBER', 'ACTIVE'),
          ($4, $2, 'PRESIDENT', 'ACTIVE')
        ON CONFLICT (club_id, user_id) DO NOTHING`,
-      [SEED_IDS.clubAi, userIds.leader, userIds.sarah, SEED_IDS.clubCyber]
+      [clubAiId, resolvedUserIds.leader, resolvedUserIds.sarah, clubCyberId]
     );
 
     // 6. Campus Events
@@ -433,14 +491,14 @@ export async function seedDatabase(): Promise<void> {
        VALUES
          ($1, $2, $3, 'Introduction to AI & Deep Learning Workshop', 'Interactive session covering AI fundamentals for beginners.', 'Auditorium Hall B', '2026-11-20T10:00:00.000Z', '2026-11-20T12:30:00.000Z')
        ON CONFLICT (event_id) DO NOTHING`,
-      [SEED_IDS.eventAiWorkshop, SEED_IDS.clubAi, userIds.leader]
+      [SEED_IDS.eventAiWorkshop, clubAiId, resolvedUserIds.leader]
     );
 
     await tx.query(
       `INSERT INTO event_rsvps (event_id, user_id, status)
        VALUES ($1, $2, 'GOING')
        ON CONFLICT (event_id, user_id) DO NOTHING`,
-      [SEED_IDS.eventAiWorkshop, userIds.sarah]
+      [SEED_IDS.eventAiWorkshop, resolvedUserIds.sarah]
     );
 
     // 7. Sample Post, Comment & Reaction
@@ -461,7 +519,7 @@ export async function seedDatabase(): Promise<void> {
        RETURNING post_id`,
       [
         SEED_IDS.postAcademicCs312,
-        userIds.sarah,
+        resolvedUserIds.sarah,
         SEED_IDS.classGroupCs312,
         sampleAttachments,
       ]
@@ -471,13 +529,17 @@ export async function seedDatabase(): Promise<void> {
       await tx.query(
         `INSERT INTO course_group_files (group_id, post_id, uploaded_by, file_name, file_url, mime_type, attachment_type, size_bytes)
          VALUES ($1, $2, $3, 'CS312_Syllabus.pdf', 'https://storage.almaarefa.edu/files/syllabus.pdf', 'application/pdf', 'DOCUMENT', 204850)`,
-        [SEED_IDS.classGroupCs312, SEED_IDS.postAcademicCs312, userIds.sarah]
+        [
+          SEED_IDS.classGroupCs312,
+          SEED_IDS.postAcademicCs312,
+          resolvedUserIds.sarah,
+        ]
       );
 
       await tx.query(
         `INSERT INTO post_comments (post_id, author_id, content)
          VALUES ($1, $2, 'Yes! I uploaded the Midterm 2025 solutions to the group files.')`,
-        [SEED_IDS.postAcademicCs312, userIds.student]
+        [SEED_IDS.postAcademicCs312, resolvedUserIds.student]
       );
     }
 
@@ -485,7 +547,7 @@ export async function seedDatabase(): Promise<void> {
       `INSERT INTO post_reactions (post_id, user_id, reaction_type)
        VALUES ($1, $2, 'LIKE')
        ON CONFLICT (post_id, user_id) DO NOTHING`,
-      [SEED_IDS.postAcademicCs312, userIds.student]
+      [SEED_IDS.postAcademicCs312, resolvedUserIds.student]
     );
 
     await tx.query(
@@ -496,10 +558,10 @@ export async function seedDatabase(): Promise<void> {
        ON CONFLICT (post_id) DO NOTHING`,
       [
         SEED_IDS.postCampusWelcome,
-        userIds.admin,
+        resolvedUserIds.admin,
         SEED_IDS.postClubAiEvent,
-        userIds.leader,
-        SEED_IDS.clubAi,
+        resolvedUserIds.leader,
+        clubAiId,
       ]
     );
 
@@ -511,7 +573,7 @@ export async function seedDatabase(): Promise<void> {
          ($1, $3),
          ($2, $1)
        ON CONFLICT (follower_id, following_id) DO NOTHING`,
-      [userIds.student, userIds.sarah, userIds.leader]
+      [resolvedUserIds.student, resolvedUserIds.sarah, resolvedUserIds.leader]
     );
   });
 
