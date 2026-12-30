@@ -31,7 +31,7 @@ type RlsStore = RlsUserContext | 'SYSTEM';
 
 const rlsStorage = new AsyncLocalStorage<RlsStore>();
 
-async function applyRlsSessionContext(
+async function beginWithRlsSessionContext(
   poolClient: pg.PoolClient,
   ctx: RlsUserContext,
   useAuthenticatedRole: boolean
@@ -43,16 +43,13 @@ async function applyRlsSessionContext(
     app_metadata: { role: ctx.role },
   });
 
-  await poolClient.query(
-    `SELECT set_config('request.jwt.claim.sub', $1, true),
-            set_config('request.jwt.claim.role', 'authenticated', true),
-            set_config('request.jwt.claims', $2, true)`,
-    [ctx.userId, claims]
-  );
+  const subLit = poolClient.escapeLiteral(ctx.userId);
+  const claimsLit = poolClient.escapeLiteral(claims);
+  const roleStmt = useAuthenticatedRole ? '; SET LOCAL ROLE authenticated' : '';
 
-  if (useAuthenticatedRole) {
-    await poolClient.query('SET LOCAL ROLE authenticated');
-  }
+  await poolClient.query(
+    `BEGIN; SELECT set_config('request.jwt.claim.sub', ${subLit}, true), set_config('request.jwt.claim.role', 'authenticated', true), set_config('request.jwt.claims', ${claimsLit}, true)${roleStmt}`
+  );
 }
 
 class DatabaseManager implements DbClient {
@@ -108,6 +105,8 @@ class DatabaseManager implements DbClient {
         max: 20,
         idleTimeoutMillis: 30000,
         connectionTimeoutMillis: 5000,
+        keepAlive: true,
+        keepAliveInitialDelayMillis: 10000,
         ssl: env.databaseSsl
           ? { rejectUnauthorized: env.databaseSslRejectUnauthorized }
           : undefined,
@@ -161,8 +160,7 @@ class DatabaseManager implements DbClient {
       if (userCtx) {
         const poolClient = await this.pgPool.connect();
         try {
-          await poolClient.query('BEGIN');
-          await applyRlsSessionContext(
+          await beginWithRlsSessionContext(
             poolClient,
             userCtx,
             this.hasAuthenticatedRole
@@ -235,13 +233,14 @@ class DatabaseManager implements DbClient {
       const userCtx = this.getActiveUserContext();
       const poolClient = await this.pgPool.connect();
       try {
-        await poolClient.query('BEGIN');
         if (userCtx) {
-          await applyRlsSessionContext(
+          await beginWithRlsSessionContext(
             poolClient,
             userCtx,
             this.hasAuthenticatedRole
           );
+        } else {
+          await poolClient.query('BEGIN');
         }
         const txClient: DbClient = {
           query: async <R = Record<string, any>>(

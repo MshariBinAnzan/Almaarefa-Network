@@ -1,4 +1,5 @@
 import express, { Application } from 'express';
+import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
 import rateLimit from 'express-rate-limit';
@@ -138,6 +139,14 @@ export function createApp(): Application {
       credentials: true,
       methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
       allowedHeaders: ['Content-Type', 'Authorization', 'Accept'],
+    })
+  );
+
+  // Gzip compression for JSON API payloads and static assets (skip SSE streams)
+  app.use(
+    compression({
+      filter: (req, res) =>
+        !req.path.endsWith('/stream') && compression.filter(req, res),
     })
   );
 
@@ -338,6 +347,13 @@ export function createApp(): Application {
     app.use(
       express.static(frontendDir, {
         index: 'index.html',
+        etag: true,
+        maxAge: env.nodeEnv === 'production' ? '1h' : 0,
+        setHeaders: (res, filePath) => {
+          if (filePath.toLowerCase().endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
       })
     );
     app.get(

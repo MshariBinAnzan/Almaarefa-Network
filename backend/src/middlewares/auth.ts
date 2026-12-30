@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
 import { db } from '../config/db.js';
@@ -38,12 +39,82 @@ export interface JwtAccessPayload {
   type: 'access';
 }
 
+const SUPABASE_TOKEN_CACHE_MAX = 2000;
+const SUPABASE_TOKEN_CACHE_TTL_MS = 60 * 1000;
+const supabaseTokenCache = new Map<
+  string,
+  { sub: string; expiresAtMs: number }
+>();
+
+function hashToken(token: string): string {
+  return crypto.createHash('sha256').update(token).digest('hex');
+}
+
+function getCachedSupabaseSub(tokenHash: string): string | null {
+  const entry = supabaseTokenCache.get(tokenHash);
+  if (!entry) return null;
+  if (entry.expiresAtMs <= Date.now()) {
+    supabaseTokenCache.delete(tokenHash);
+    return null;
+  }
+  return entry.sub;
+}
+
+function cacheSupabaseSub(token: string, tokenHash: string, sub: string): void {
+  const now = Date.now();
+  let expiresAtMs = now + SUPABASE_TOKEN_CACHE_TTL_MS;
+  try {
+    const decoded = jwt.decode(token) as { exp?: number } | null;
+    if (typeof decoded?.exp === 'number') {
+      expiresAtMs = Math.min(expiresAtMs, decoded.exp * 1000);
+    }
+  } catch {
+    // Keep default bounded TTL if token cannot be decoded locally
+  }
+  if (expiresAtMs <= now) return;
+
+  if (supabaseTokenCache.size >= SUPABASE_TOKEN_CACHE_MAX) {
+    const oldestKey = supabaseTokenCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      supabaseTokenCache.delete(oldestKey);
+    }
+  }
+  supabaseTokenCache.set(tokenHash, { sub, expiresAtMs });
+}
+
 async function verifyAccessTokenSub(token: string): Promise<string> {
   if (isSupabaseAuthEnabled()) {
+    const tokenHash = hashToken(token);
+    const cachedSub = getCachedSupabaseSub(tokenHash);
+    if (cachedSub) {
+      return cachedSub;
+    }
+
+    if (env.supabaseJwtSecret) {
+      try {
+        const decoded = jwt.verify(token, env.supabaseJwtSecret) as {
+          sub?: string;
+        };
+        if (decoded?.sub) {
+          cacheSupabaseSub(token, tokenHash, decoded.sub);
+          return decoded.sub;
+        }
+      } catch (jwtErr: any) {
+        if (jwtErr?.name === 'TokenExpiredError') {
+          throw new UnauthorizedError(
+            'Access token has expired. Please refresh your token.',
+            'TOKEN_EXPIRED'
+          );
+        }
+        // Fall back to Supabase Auth getUser for asymmetric/non-HS256 tokens
+      }
+    }
+
     try {
       const supabase = createSupabaseAuthClient();
       const { data, error } = await supabase.auth.getUser(token);
       if (!error && data.user) {
+        cacheSupabaseSub(token, tokenHash, data.user.id);
         return data.user.id;
       }
       const msg = (error?.message || '').toLowerCase();
@@ -62,27 +133,6 @@ async function verifyAccessTokenSub(token: string): Promise<string> {
     } catch (err) {
       if (err instanceof UnauthorizedError) {
         throw err;
-      }
-      if (env.supabaseJwtSecret) {
-        try {
-          const decoded = jwt.verify(token, env.supabaseJwtSecret) as {
-            sub?: string;
-          };
-          if (decoded?.sub) {
-            return decoded.sub;
-          }
-        } catch (jwtErr: any) {
-          if (jwtErr?.name === 'TokenExpiredError') {
-            throw new UnauthorizedError(
-              'Access token has expired. Please refresh your token.',
-              'TOKEN_EXPIRED'
-            );
-          }
-          throw new UnauthorizedError(
-            'Invalid authentication token.',
-            'INVALID_TOKEN'
-          );
-        }
       }
       throw new UnauthorizedError(
         'Invalid authentication token.',
