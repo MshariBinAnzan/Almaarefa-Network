@@ -305,9 +305,56 @@
       return res.data;
     },
 
-    async getClassGroups({ search, page = 1, limit = 20 } = {}) {
+    async getClassGroups({ search, page = 1, limit = 100 } = {}) {
       const res = await api().get(`/class-groups${toQuery({ search, page, limit })}`);
       return res.data || [];
+    },
+
+    async getCourseCatalog({ search = '' } = {}) {
+      const res = await api().get(`/class-groups/catalog${toQuery({ search })}`);
+      return res.data || [];
+    },
+
+    async submitCourseGroupRequest({
+      courseCode,
+      courseName,
+      isCustomCourse = false,
+      description = null,
+    }) {
+      const res = await api().post('/class-groups/requests', {
+        courseCode,
+        courseName,
+        isCustomCourse: Boolean(isCustomCourse),
+        description: description || null,
+      });
+      return res.data;
+    },
+
+    async getMyCourseGroupRequests() {
+      const res = await api().get('/class-groups/requests/me');
+      return res.data || [];
+    },
+
+    async getAdminCourseGroupRequests(status = 'PENDING', page = 1, limit = 50) {
+      const res = await api().get(
+        `/admin/course-group-requests${toQuery({ status, page, limit })}`
+      );
+      return res.data || [];
+    },
+
+    async reviewAdminCourseGroupRequest(
+      requestId,
+      { status, reviewNote = null, departmentId = null }
+    ) {
+      const res = await api().patch(
+        `/admin/course-group-requests/${encodeURIComponent(requestId)}`,
+        {
+          status,
+          ...(reviewNote ? { reviewNote } : {}),
+          ...(departmentId ? { departmentId } : {}),
+        }
+      );
+      return res.data;
     },
 
     async getClassGroup(groupId) {

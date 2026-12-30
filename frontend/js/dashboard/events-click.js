@@ -125,6 +125,11 @@
       e.target.closest('[data-close-modal]') ||
       e.target.hasAttribute?.('data-modal-backdrop')
     ) {
+      if (state.addCourseGroupModal && !state.addCourseGroupModal.submitting) {
+        state.addCourseGroupModal = null;
+        renderModal();
+        return;
+      }
       if (state.filePreviewModal) {
         closeFilePreviewModal();
         renderModal();
@@ -889,6 +894,25 @@
       } catch (err) {
         showToast(err?.message || 'Unable to delete comment.', true);
       }
+      return;
+    }
+
+    if (e.target.closest('#open-add-course-group-btn')) {
+      D.openAddCourseGroupModal?.();
+      return;
+    }
+
+    if (e.target.closest('#toggle-my-course-requests-btn')) {
+      state.showMyCourseRequests = !state.showMyCourseRequests;
+      renderShell();
+      if (state.showMyCourseRequests) {
+        D.loadMyCourseGroupRequests?.();
+      }
+      return;
+    }
+
+    if (e.target.closest('#refresh-my-course-requests-btn')) {
+      D.loadMyCourseGroupRequests?.();
       return;
     }
 

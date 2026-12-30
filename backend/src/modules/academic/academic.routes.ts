@@ -5,6 +5,7 @@ import {
   authenticate,
   authorize,
   optionalAuthenticate,
+  requireCanWrite,
 } from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
 import {
@@ -19,6 +20,11 @@ import {
   sendSuccess,
 } from '../../utils/response.js';
 import { ClassGroupStatus } from '../../../../shared/types/index.js';
+import {
+  MASTER_COURSE_CATALOG,
+  cleanCourseCode,
+  normalizeCourseCode,
+} from './course-catalog.js';
 
 export const departmentsRouter = Router();
 export const coursesRouter = Router();
@@ -43,6 +49,25 @@ const createClassGroupSchema = z.object({
   semester: z.string().trim().min(2).max(50),
   academicYear: z.number().int().min(2020).max(2100),
   description: z.string().max(2000).optional().nullable(),
+});
+
+const createCourseGroupRequestSchema = z.object({
+  courseCode: z
+    .string({ required_error: 'Course code is required' })
+    .trim()
+    .min(2, 'Course code must be at least 2 characters')
+    .max(50, 'Course code cannot exceed 50 characters')
+    .regex(
+      /^[A-Za-z0-9][A-Za-z0-9\s-]{1,49}$/,
+      'Course code may only contain letters, numbers, spaces, and hyphens'
+    ),
+  courseName: z
+    .string({ required_error: 'Course name is required' })
+    .trim()
+    .min(2, 'Course name must be at least 2 characters')
+    .max(150, 'Course name cannot exceed 150 characters'),
+  isCustomCourse: z.boolean().default(false),
+  description: z.string().trim().max(1000).optional().nullable(),
 });
 
 // ============================================================================
@@ -380,6 +405,316 @@ classGroupsRouter.get(
       }));
 
       return sendPaginated(res, groups, page, limit, totalCount);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/v1/class-groups/catalog
+classGroupsRouter.get(
+  '/catalog',
+  authenticate,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const search = (req.query.search as string | undefined)?.trim() || '';
+      const searchLower = search.toLowerCase();
+      const searchNormalized = normalizeCourseCode(search);
+
+      const { existingGroups, pendingCodes } = await db.runAsSystem(async () => {
+        const [groupsRes, pendingRes] = await Promise.all([
+          db.query<{
+            group_id: string;
+            course_code: string;
+            course_name: string;
+            title: string;
+          }>(
+            `SELECT cg.group_id, c.course_code, c.course_name, cg.title
+             FROM class_group cg
+             INNER JOIN courses c ON c.course_id = cg.course_id
+             WHERE cg.status = 'ACTIVE'
+             ORDER BY cg.created_at DESC`
+          ),
+          db.query<{ normalized_course_code: string }>(
+            `SELECT normalized_course_code
+             FROM course_group_requests
+             WHERE status = 'PENDING'`
+          ),
+        ]);
+
+        return {
+          existingGroups: groupsRes.rows,
+          pendingCodes: new Set(
+            pendingRes.rows.map((r) => r.normalized_course_code)
+          ),
+        };
+      });
+
+      const groupByNormalizedCode = new Map<
+        string,
+        { groupId: string; title: string }
+      >();
+      for (const g of existingGroups) {
+        const key = normalizeCourseCode(g.course_code);
+        if (key && !groupByNormalizedCode.has(key)) {
+          groupByNormalizedCode.set(key, {
+            groupId: g.group_id,
+            title: g.title || `${g.course_code} - ${g.course_name}`,
+          });
+        }
+      }
+
+      const filtered = MASTER_COURSE_CATALOG.filter((item) => {
+        if (!search) return true;
+        return (
+          item.code.toLowerCase().includes(searchLower) ||
+          item.name.toLowerCase().includes(searchLower) ||
+          item.label.toLowerCase().includes(searchLower) ||
+          (searchNormalized.length > 0 &&
+            item.normalizedCode.includes(searchNormalized))
+        );
+      });
+
+      const annotated = filtered.map((item) => {
+        const existing = groupByNormalizedCode.get(item.normalizedCode);
+        return {
+          code: item.code,
+          name: item.name,
+          normalizedCode: item.normalizedCode,
+          label: item.label,
+          existsInSystem: Boolean(existing),
+          existingGroupId: existing?.groupId ?? null,
+          existingGroupTitle: existing?.title ?? null,
+          hasPendingRequest: !existing && pendingCodes.has(item.normalizedCode),
+        };
+      });
+
+      return sendSuccess(res, annotated);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// POST /api/v1/class-groups/requests
+classGroupsRouter.post(
+  '/requests',
+  authenticate,
+  requireCanWrite,
+  validate({ body: createCourseGroupRequestSchema }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userId = req.user!.userId;
+      const formattedCode = cleanCourseCode(req.body.courseCode);
+      const normalizedCode = normalizeCourseCode(formattedCode);
+      const courseName = String(req.body.courseName).trim();
+      const isCustomCourse = Boolean(req.body.isCustomCourse);
+      const description =
+        typeof req.body.description === 'string' && req.body.description.trim()
+          ? req.body.description.trim()
+          : null;
+
+      if (normalizedCode.length < 2) {
+        throw new ValidationError('Course code must contain at least 2 letters or numbers.', [
+          {
+            field: 'courseCode',
+            issue: 'Course code must contain at least 2 alphanumeric characters',
+          },
+        ]);
+      }
+
+      const duplicate = await db.runAsSystem(async () => {
+        const existingGroupRes = await db.query<{
+          group_id: string;
+          course_code: string;
+          course_name: string;
+          title: string;
+        }>(
+          `SELECT cg.group_id, c.course_code, c.course_name, cg.title
+           FROM class_group cg
+           INNER JOIN courses c ON c.course_id = cg.course_id
+           WHERE REGEXP_REPLACE(UPPER(c.course_code), '[^A-Z0-9]', '', 'g') = $1
+           LIMIT 1`,
+          [normalizedCode]
+        );
+        if (existingGroupRes.rowCount > 0) {
+          return { kind: 'GROUP' as const, row: existingGroupRes.rows[0] };
+        }
+
+        const existingReqRes = await db.query<{
+          request_id: string;
+          course_code: string;
+          course_name: string;
+        }>(
+          `SELECT request_id, course_code, course_name
+           FROM course_group_requests
+           WHERE normalized_course_code = $1 AND status = 'PENDING'
+           LIMIT 1`,
+          [normalizedCode]
+        );
+        if (existingReqRes.rowCount > 0) {
+          return { kind: 'PENDING' as const, row: existingReqRes.rows[0] };
+        }
+
+        return null;
+      });
+
+      if (duplicate?.kind === 'GROUP') {
+        const ex = duplicate.row;
+        throw new ConflictError(
+          `The course group "${ex.course_code} - ${ex.course_name}" is already in the system.`,
+          [
+            {
+              field: 'courseCode',
+              issue: 'This course group already exists on the platform.',
+            },
+          ],
+          'COURSE_GROUP_ALREADY_EXISTS'
+        );
+      }
+
+      if (duplicate?.kind === 'PENDING') {
+        const ex = duplicate.row;
+        throw new ConflictError(
+          `A request to add "${ex.course_code} - ${ex.course_name}" is already pending review.`,
+          [
+            {
+              field: 'courseCode',
+              issue: 'A pending request for this course group already exists.',
+            },
+          ],
+          'COURSE_GROUP_REQUEST_PENDING'
+        );
+      }
+
+      let inserted;
+      try {
+        inserted = await db.query<{
+          request_id: string;
+          requested_by: string;
+          course_code: string;
+          normalized_course_code: string;
+          course_name: string;
+          is_custom_course: boolean;
+          description: string | null;
+          status: string;
+          reviewed_by: string | null;
+          review_note: string | null;
+          created_group_id: string | null;
+          submitted_at: Date | string;
+          reviewed_at: Date | string | null;
+        }>(
+          `INSERT INTO course_group_requests (
+             requested_by, course_code, normalized_course_code,
+             course_name, is_custom_course, description, status
+           )
+           VALUES ($1, $2, $3, $4, $5, $6, 'PENDING')
+           RETURNING request_id, requested_by, course_code, normalized_course_code,
+                     course_name, is_custom_course, description, status,
+                     reviewed_by, review_note, created_group_id, submitted_at, reviewed_at`,
+          [
+            userId,
+            formattedCode,
+            normalizedCode,
+            courseName,
+            isCustomCourse,
+            description,
+          ]
+        );
+      } catch (insertErr: unknown) {
+        const pgErr = insertErr as { code?: string; constraint?: string };
+        if (pgErr?.code === '23505') {
+          throw new ConflictError(
+            `A request to add "${formattedCode} - ${courseName}" is already pending review.`,
+            [
+              {
+                field: 'courseCode',
+                issue: 'A pending request for this course group already exists.',
+              },
+            ],
+            'COURSE_GROUP_REQUEST_PENDING'
+          );
+        }
+        throw insertErr;
+      }
+
+      const r = inserted.rows[0];
+      return sendCreated(
+        res,
+        {
+          requestId: r.request_id,
+          requestedBy: r.requested_by,
+          courseCode: r.course_code,
+          normalizedCourseCode: r.normalized_course_code,
+          courseName: r.course_name,
+          isCustomCourse: Boolean(r.is_custom_course),
+          description: r.description,
+          status: r.status,
+          reviewedBy: r.reviewed_by,
+          reviewNote: r.review_note,
+          createdGroupId: r.created_group_id,
+          submittedAt: new Date(r.submitted_at).toISOString(),
+          reviewedAt: r.reviewed_at
+            ? new Date(r.reviewed_at).toISOString()
+            : null,
+        },
+        'Course group request submitted for admin review.'
+      );
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/v1/class-groups/requests/me
+classGroupsRouter.get(
+  '/requests/me',
+  authenticate,
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const result = await db.query<{
+        request_id: string;
+        requested_by: string;
+        course_code: string;
+        normalized_course_code: string;
+        course_name: string;
+        is_custom_course: boolean;
+        description: string | null;
+        status: string;
+        reviewed_by: string | null;
+        review_note: string | null;
+        created_group_id: string | null;
+        submitted_at: Date | string;
+        reviewed_at: Date | string | null;
+      }>(
+        `SELECT request_id, requested_by, course_code, normalized_course_code,
+                course_name, is_custom_course, description, status,
+                reviewed_by, review_note, created_group_id, submitted_at, reviewed_at
+         FROM course_group_requests
+         WHERE requested_by = $1
+         ORDER BY submitted_at DESC`,
+        [req.user!.userId]
+      );
+
+      const items = result.rows.map((r) => ({
+        requestId: r.request_id,
+        requestedBy: r.requested_by,
+        courseCode: r.course_code,
+        normalizedCourseCode: r.normalized_course_code,
+        courseName: r.course_name,
+        isCustomCourse: Boolean(r.is_custom_course),
+        description: r.description,
+        status: r.status,
+        reviewedBy: r.reviewed_by,
+        reviewNote: r.review_note,
+        createdGroupId: r.created_group_id,
+        submittedAt: new Date(r.submitted_at).toISOString(),
+        reviewedAt: r.reviewed_at
+          ? new Date(r.reviewed_at).toISOString()
+          : null,
+      }));
+
+      return sendSuccess(res, items);
     } catch (err) {
       next(err);
     }

@@ -46,7 +46,7 @@
       const requests = [
         window.DataService.getPosts({ feedType: 'all' }),
         window.DataService.getBookmarks(),
-        window.DataService.getClassGroups(),
+        window.DataService.getClassGroups({ limit: 100 }),
         window.DataService.getClubs(),
         window.DataService.getEvents(),
         window.DataService.getDepartments(),
@@ -78,6 +78,7 @@
           Number(adminStats.pendingChatReports || 0) +
           Number(adminStats.pendingAppealsCount || 0) +
           Number(adminStats.pendingClubRequests || 0) +
+          Number(adminStats.pendingCourseGroupRequests || 0) +
           Number(adminStats.waitingSupportCount || 0);
       }
     } catch (err) {
@@ -148,6 +149,7 @@
 
 
   D.bootstrapDashboard = bootstrapDashboard;
+  D.bindAddCourseGroupEvents?.();
   D.bindFormAndGlobalEvents();
   D.bindClickEvents();
 

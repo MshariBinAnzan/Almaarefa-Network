@@ -1282,6 +1282,37 @@
       return;
     }
 
+    const reviewCgBtn = e.target.closest('[data-review-course-group-request]');
+    if (reviewCgBtn) {
+      const requestId = reviewCgBtn.getAttribute('data-review-course-group-request');
+      const decision = reviewCgBtn.getAttribute('data-cg-decision');
+      const key = `cg-req-${requestId}`;
+      if (!requestId || !decision || adminState.busyKeys.has(key)) return;
+      adminState.busyKeys.add(key);
+      rerender();
+      try {
+        const ac = adminState.academics;
+        const reviewNote = (ac.courseRequestNotes?.[requestId] || '').trim() || null;
+        await window.DataService.reviewAdminCourseGroupRequest(requestId, {
+          status: decision,
+          reviewNote,
+        });
+        if (ac.courseRequestNotes) delete ac.courseRequestNotes[requestId];
+        toast(
+          decision === 'APPROVED'
+            ? 'Course group request approved and group created.'
+            : 'Course group request rejected.'
+        );
+        await loadActiveTab();
+      } catch (err) {
+        toast(err?.message || 'Unable to review course group request.', true);
+      } finally {
+        adminState.busyKeys.delete(key);
+        rerender();
+      }
+      return;
+    }
+
     const deleteUserBtn = e.target.closest('[data-delete-admin-user]');
     if (deleteUserBtn) {
       const userId = deleteUserBtn.getAttribute('data-delete-admin-user');
@@ -1395,6 +1426,12 @@
     if (clubNoteId) {
       adminState.clubNotes[clubNoteId] = e.target.value;
     }
+    const courseReqNoteId = e.target.getAttribute?.('data-course-req-note');
+    if (courseReqNoteId) {
+      adminState.academics.courseRequestNotes =
+        adminState.academics.courseRequestNotes || {};
+      adminState.academics.courseRequestNotes[courseReqNoteId] = e.target.value;
+    }
   });
 
   document.addEventListener('change', (e) => {
@@ -1466,6 +1503,10 @@
     if (e.target.id === 'admin-clubs-status-filter') {
       adminState.clubStatus = e.target.value;
       loadClubsAndAppeals();
+    }
+    if (e.target.id === 'admin-course-requests-status-filter') {
+      adminState.academics.courseRequestsStatus = e.target.value;
+      loadAcademics();
     }
     if (e.target.id === 'admin-users-filter') {
       adminState.usersFilter = e.target.value;

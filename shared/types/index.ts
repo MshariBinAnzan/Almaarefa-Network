@@ -7,6 +7,8 @@ export type UserRole = 'STUDENT' | 'CLUB_LEADER' | 'FACULTY' | 'ADMIN';
 
 export type ClassGroupStatus = 'ACTIVE' | 'ARCHIVED';
 
+export type CourseGroupRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
+
 export type ClubStatus = 'ACTIVE' | 'SUSPENDED';
 
 export type ClubRequestStatus = 'PENDING' | 'APPROVED' | 'REJECTED';
@@ -240,6 +242,39 @@ export interface ClassGroup {
   isMember?: boolean;
   createdAt?: string;
   updatedAt?: string;
+}
+
+export interface MasterCourseCatalogItem {
+  code: string;
+  name: string;
+  normalizedCode: string;
+  label: string;
+  existsInSystem: boolean;
+  existingGroupId: string | null;
+  existingGroupTitle: string | null;
+  hasPendingRequest: boolean;
+}
+
+export interface CourseGroupRequest {
+  requestId: string;
+  requestedBy: string;
+  requester?: {
+    userId: string;
+    fullName: string;
+    username: string;
+    universityEmail: string;
+  };
+  courseCode: string;
+  normalizedCourseCode: string;
+  courseName: string;
+  isCustomCourse: boolean;
+  description?: string | null;
+  status: CourseGroupRequestStatus;
+  reviewedBy?: string | null;
+  reviewNote?: string | null;
+  createdGroupId?: string | null;
+  submittedAt: string;
+  reviewedAt?: string | null;
 }
 
 export interface ClassGroupMember {

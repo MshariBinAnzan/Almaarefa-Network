@@ -72,21 +72,29 @@
   async function loadAcademics() {
     const ac = adminState.academics;
     ac.loading = true;
+    ac.courseRequestsLoading = true;
     ac.error = null;
     rerender();
     try {
-      const [departments, courses, classGroups] = await Promise.all([
+      const [departments, courses, classGroups, courseRequests] = await Promise.all([
         window.DataService.getDepartments(),
         window.DataService.getCourses(),
-        window.DataService.getClassGroups(),
+        window.DataService.getClassGroups({ limit: 100 }),
+        window.DataService.getAdminCourseGroupRequests(
+          ac.courseRequestsStatus || 'PENDING',
+          1,
+          50
+        ),
       ]);
       ac.departments = Array.isArray(departments) ? departments : [];
       ac.courses = Array.isArray(courses) ? courses : [];
       ac.classGroups = Array.isArray(classGroups) ? classGroups : [];
+      ac.courseRequests = Array.isArray(courseRequests) ? courseRequests : [];
     } catch (err) {
       ac.error = err?.message || 'Unable to load academic structure.';
     } finally {
       ac.loading = false;
+      ac.courseRequestsLoading = false;
       rerender();
     }
   }
@@ -294,6 +302,80 @@
             : ''
         }
         ${ac.loading ? renderSkeletonList(2) : ''}
+
+        <!-- Student Course Group Requests -->
+        <div class="campus-card bg-surface-1 rounded-2xl border border-line shadow-sm p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h3 class="text-sm font-bold text-slate-900">Student Course Group Requests</h3>
+              <p class="text-xs text-slate-500">Approve student requests to create new official course groups and auto-enroll the requester.</p>
+            </div>
+            <select id="admin-course-requests-status-filter" class="text-xs bg-surface-2 border border-line rounded-xl px-3 min-h-9 font-semibold text-slate-700">
+              <option value="PENDING" ${(ac.courseRequestsStatus || 'PENDING') === 'PENDING' ? 'selected' : ''}>Pending</option>
+              <option value="APPROVED" ${ac.courseRequestsStatus === 'APPROVED' ? 'selected' : ''}>Approved</option>
+              <option value="REJECTED" ${ac.courseRequestsStatus === 'REJECTED' ? 'selected' : ''}>Rejected</option>
+              <option value="ALL" ${ac.courseRequestsStatus === 'ALL' ? 'selected' : ''}>All</option>
+            </select>
+          </div>
+          ${
+            ac.courseRequestsLoading
+              ? renderSkeletonList(2)
+              : !ac.courseRequests || ac.courseRequests.length === 0
+              ? `<p class="text-xs text-slate-500 py-5 text-center">No course group requests match this filter.</p>`
+              : `<div class="space-y-3">
+                  ${ac.courseRequests
+                    .map((req) => {
+                      const busy = adminState.busyKeys.has(`cg-req-${req.requestId}`);
+                      const noteVal = (ac.courseRequestNotes && ac.courseRequestNotes[req.requestId]) || '';
+                      return `
+                        <div class="p-4 rounded-xl bg-surface-2 border border-line space-y-2.5">
+                          <div class="flex flex-wrap items-center gap-2">
+                            <span data-i18n-skip class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 border border-brand-200">${escapeHtml(req.courseCode)}</span>
+                            <span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-surface-1 border border-line text-slate-600">${escapeHtml(req.status)}</span>
+                            ${
+                              req.isCustomCourse
+                                ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200">Custom Course</span>`
+                                : ''
+                            }
+                            <span class="text-[11px] text-slate-500">Submitted ${formatShortDate(req.submittedAt)}</span>
+                          </div>
+                          <h4 data-i18n-skip class="text-sm font-bold text-slate-900">${escapeHtml(req.courseName)}</h4>
+                          ${req.description ? `<p dir="auto" class="text-xs text-slate-700 leading-relaxed">${escapeHtml(req.description)}</p>` : ''}
+                          <p class="text-[11px] text-slate-500">
+                            Requested by ${renderClickableStudentLink(req.requester, 'Student')} (@${escapeHtml(req.requester?.username || 'student')})
+                          </p>
+                          ${
+                            req.status === 'PENDING'
+                              ? `<div class="flex flex-col sm:flex-row gap-2 pt-2 border-t border-line">
+                                  <input
+                                    type="text"
+                                    data-course-req-note="${escapeHtml(req.requestId)}"
+                                    value="${escapeHtml(noteVal)}"
+                                    placeholder="Optional review note…"
+                                    class="flex-1 text-xs bg-surface-1 border border-line rounded-xl px-3 py-2 outline-none focus:border-brand-500"
+                                  />
+                                  <div class="flex items-center gap-2 shrink-0">
+                                    <button type="button" data-review-course-group-request="${escapeHtml(req.requestId)}" data-cg-decision="APPROVED" ${busy ? 'disabled' : ''} class="inline-flex items-center gap-1.5 bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-inverse text-xs font-semibold px-3.5 min-h-9 rounded-xl cursor-pointer">
+                                      <i data-lucide="check" class="w-3.5 h-3.5"></i>
+                                      <span>Approve &amp; Create Group</span>
+                                    </button>
+                                    <button type="button" data-review-course-group-request="${escapeHtml(req.requestId)}" data-cg-decision="REJECTED" ${busy ? 'disabled' : ''} class="inline-flex items-center gap-1.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-inverse text-xs font-semibold px-3.5 min-h-9 rounded-xl cursor-pointer">
+                                      <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                                      <span>Reject</span>
+                                    </button>
+                                  </div>
+                                </div>`
+                              : req.reviewNote
+                              ? `<p class="text-[11px] text-slate-600">Review note: ${escapeHtml(req.reviewNote)}</p>`
+                              : ''
+                          }
+                        </div>
+                      `;
+                    })
+                    .join('')}
+                </div>`
+          }
+        </div>
 
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-5">
           <!-- Departments -->

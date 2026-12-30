@@ -1078,6 +1078,7 @@ adminGovernanceRouter.get(
         total_users: string;
         verified_users: string;
         pending_club_requests: string;
+        pending_course_group_requests: string;
         pending_reports: string;
         pending_chat_reports: string;
         deleted_posts_count: string;
@@ -1096,6 +1097,7 @@ adminGovernanceRouter.get(
           (SELECT COUNT(*)::text FROM users) AS total_users,
           (SELECT COUNT(*)::text FROM users WHERE is_verified = TRUE) AS verified_users,
           (SELECT COUNT(*)::text FROM club_creation_requests WHERE status = 'PENDING') AS pending_club_requests,
+          (SELECT COUNT(*)::text FROM course_group_requests WHERE status = 'PENDING') AS pending_course_group_requests,
           (SELECT COUNT(*)::text FROM post_reports WHERE status = 'PENDING') AS pending_reports,
           (SELECT COUNT(*)::text FROM chat_reports WHERE status = 'PENDING') AS pending_chat_reports,
           (SELECT COUNT(*)::text FROM posts WHERE is_deleted = TRUE) AS deleted_posts_count,
@@ -1117,6 +1119,7 @@ adminGovernanceRouter.get(
         totalUsers: Number(s.total_users ?? 0),
         verifiedUsers: Number(s.verified_users ?? 0),
         pendingClubRequests: Number(s.pending_club_requests ?? 0),
+        pendingCourseGroupRequests: Number(s.pending_course_group_requests ?? 0),
         pendingReports: Number(s.pending_reports ?? 0),
         pendingChatReports: Number(s.pending_chat_reports ?? 0),
         deletedPostsCount: Number(s.deleted_posts_count ?? 0),

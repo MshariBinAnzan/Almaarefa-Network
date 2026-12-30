@@ -248,6 +248,14 @@ export const reviewClubCreationSchema = z.object({
   reviewNote: z.string().trim().max(1000).optional().nullable(),
 });
 
+export const reviewCourseGroupRequestSchema = z.object({
+  status: z.enum(['APPROVED', 'REJECTED']),
+  reviewNote: z.string().trim().max(1000).optional().nullable(),
+  departmentId: z.string().uuid().optional().nullable(),
+  semester: z.string().trim().min(2).max(50).optional().nullable(),
+  academicYear: z.number().int().min(2020).max(2100).optional().nullable(),
+});
+
 export const updateUserStatusSchema = z.object({
   isActive: z.boolean(),
   reason: z.string().trim().max(500).optional(),

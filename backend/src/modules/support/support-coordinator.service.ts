@@ -3,6 +3,8 @@ import type { Response } from 'express';
 import { env } from '../../config/env.js';
 import {
   DEFAULT_ESCALATION_MESSAGE,
+  DEFAULT_ESCALATION_MESSAGE_AR,
+  isArabicText,
   LLMProviderError,
   RAGConfigurationError,
   ragEngine,
@@ -387,14 +389,18 @@ class SupportCoordinatorService {
           }
           return;
         }
+        const preferArabic = isArabicText(userText);
         if (err instanceof RAGConfigurationError || err instanceof LLMProviderError) {
-          ragReplyText =
-            'Our AI assistant is temporarily unavailable. I have alerted our Campus Technical Support administrator, who will assist you shortly.';
+          ragReplyText = preferArabic
+            ? 'المساعد الذكي غير متاح مؤقتاً في هذه اللحظة. قمت بإشعار مشرف الدعم الفني بالجامعة وسيساعدك قريباً.'
+            : 'Our AI assistant is temporarily unavailable. I have alerted our Campus Technical Support administrator, who will assist you shortly.';
           shouldEscalate = true;
           escalationReason = `AI provider error: ${err.message}`;
           metadata = { error: err.message, escalated: true };
         } else {
-          ragReplyText = DEFAULT_ESCALATION_MESSAGE;
+          ragReplyText = preferArabic
+            ? DEFAULT_ESCALATION_MESSAGE_AR
+            : DEFAULT_ESCALATION_MESSAGE;
           shouldEscalate = true;
           escalationReason = 'Unexpected AI pipeline error';
           metadata = {

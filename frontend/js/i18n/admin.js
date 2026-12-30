@@ -342,6 +342,15 @@
     'Unable to create department.': 'تعذر إنشاء القسم.',
     'Unable to create course.': 'تعذر إنشاء المقرر.',
     'Unable to create class group.': 'تعذر إنشاء مجموعة المقرر.',
+    'Student Course Group Requests': 'طلبات الطلاب لمجموعات المقررات',
+    'Approve student requests to create new official course groups and auto-enroll the requester.':
+      'الموافقة على طلبات الطلاب لإنشاء مجموعات مقررات رسمية وتسجيل مقدم الطلب تلقائياً.',
+    'No course group requests match this filter.': 'لا توجد طلبات مجموعات مقررات تطابق هذا الفلتر.',
+    'Custom Course': 'مقرر مخصص',
+    'Approve & Create Group': 'موافقة وإنشاء المجموعة',
+    'Course group request approved and group created.': 'تمت الموافقة على الطلب وإنشاء مجموعة المقرر.',
+    'Course group request rejected.': 'تم رفض طلب مجموعة المقرر.',
+    'Unable to review course group request.': 'تعذر مراجعة طلب مجموعة المقرر.',
 
     // Logs (Unified Moderation & System)
     'Unified Moderation & Audit Logs': 'سجلات الإشراف والتدقيق الموحدة',

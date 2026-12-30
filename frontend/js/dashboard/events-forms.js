@@ -133,6 +133,14 @@
         state.userSearch.open = false;
         renderUserSearchDropdown();
       }
+      if (
+        state.addCourseGroupModal &&
+        !state.addCourseGroupModal.submitting &&
+        !state.addCourseGroupModal.dropdownOpen
+      ) {
+        state.addCourseGroupModal = null;
+        renderModal();
+      }
       if (state.filePreviewModal) {
         closeFilePreviewModal();
         renderModal();

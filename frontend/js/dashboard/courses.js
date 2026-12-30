@@ -254,10 +254,23 @@
   function renderCoursesSection() {
     return `
       <div class="space-y-5">
-        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6">
-          <h1 class="text-xl font-bold text-slate-900">Official Course Communities</h1>
-          <p class="text-sm text-slate-600 mt-1">Open any course group to share lecture PDFs, browse study files, or chat with peers.</p>
+        <div class="bg-surface-1 rounded-2xl border border-line shadow-sm p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 class="text-xl font-bold text-slate-900">Official Course Communities</h1>
+            <p class="text-sm text-slate-600 mt-1">Open any course group to share lecture PDFs, browse study files, or chat with peers.</p>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button type="button" id="toggle-my-course-requests-btn" class="inline-flex items-center gap-1.5 border border-line bg-surface-1 hover:bg-surface-2 text-slate-700 text-xs font-semibold px-3.5 min-h-11 rounded-lg cursor-pointer">
+              <i data-lucide="clipboard-list" class="w-4 h-4"></i>
+              <span>${state.showMyCourseRequests ? 'Hide My Requests' : 'My Requests'}</span>
+            </button>
+            <button type="button" id="open-add-course-group-btn" class="inline-flex items-center gap-1.5 bg-brand-700 hover:bg-brand-800 text-inverse text-sm font-semibold px-4 min-h-11 rounded-lg cursor-pointer shrink-0">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              <span>Add Course Group</span>
+            </button>
+          </div>
         </div>
+        ${D.renderMyCourseRequestsPanel ? D.renderMyCourseRequestsPanel() : ''}
         ${
           state.classGroups.length === 0
             ? `<div class="bg-surface-1 rounded-2xl border border-dashed border-line p-10 text-center text-sm text-slate-600">No course groups found.</div>`

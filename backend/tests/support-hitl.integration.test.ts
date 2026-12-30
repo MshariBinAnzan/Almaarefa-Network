@@ -265,4 +265,64 @@ describe('Almaarefa AI Support — Technical Support, RAG & Admin HITL', () => {
         .set('Authorization', `Bearer ${adminAccessToken}`);
     }
   });
+
+  it('Handles Arabic casual greetings, triage-prefixed messages, and explicit Arabic escalation accurately', async () => {
+    const sessionId = crypto.randomUUID();
+    const visitorToken = crypto.randomUUID();
+
+    const initRes = await request(app)
+      .post('/api/v1/support/sessions')
+      .set('Authorization', `Bearer ${studentAccessToken}`)
+      .send({ sessionId, visitorToken });
+    expect(initRes.status).toBe(200);
+
+    // 1. Arabic casual greetings stay BOT_ACTIVE and reply in Arabic
+    for (const greeting of ['هلا', 'أهلاً', 'ابي مساعده']) {
+      const gRes = await request(app)
+        .post(`/api/v1/support/sessions/${sessionId}/messages`)
+        .set('Authorization', `Bearer ${studentAccessToken}`)
+        .send({ visitorToken, content: greeting });
+      expect(gRes.status).toBe(201);
+      expect(gRes.body.data.session.state).toBe('BOT_ACTIVE');
+    }
+
+    const detailAfterGreetings = await request(app)
+      .get(`/api/v1/admin/support/sessions/${sessionId}`)
+      .set('Authorization', `Bearer ${adminAccessToken}`);
+    const greetingBotReplies = detailAfterGreetings.body.data.messages.filter(
+      (m: { sender: string }) => m.sender === 'bot'
+    );
+    expect(greetingBotReplies.length).toBe(3);
+    for (const reply of greetingBotReplies) {
+      expect(/[\u0600-\u06FF]/.test(reply.content)).toBe(true);
+    }
+
+    // 2. Triage-prefixed non-human message does NOT falsely trigger human escalation
+    const triageRes = await request(app)
+      .post(`/api/v1/support/sessions/${sessionId}/messages`)
+      .set('Authorization', `Bearer ${studentAccessToken}`)
+      .send({
+        visitorToken,
+        content:
+          '[Report a Technical Issue — Page / Display Bug]\nCourse Files upload limit',
+      });
+    expect(triageRes.status).toBe(201);
+    expect(triageRes.body.data.session.state).toBe('BOT_ACTIVE');
+
+    // 3. Explicit Arabic human request transitions to WAITING_FOR_HUMAN
+    const escRes = await request(app)
+      .post(`/api/v1/support/sessions/${sessionId}/messages`)
+      .set('Authorization', `Bearer ${studentAccessToken}`)
+      .send({
+        visitorToken,
+        content: 'اريد التحدث مع موظف',
+      });
+    expect(escRes.status).toBe(201);
+    expect(escRes.body.data.session.state).toBe('WAITING_FOR_HUMAN');
+
+    // Clean up test session
+    await request(app)
+      .delete(`/api/v1/admin/support/sessions/${sessionId}`)
+      .set('Authorization', `Bearer ${adminAccessToken}`);
+  });
 });

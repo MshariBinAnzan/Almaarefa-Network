@@ -127,6 +127,34 @@
 
   const SUPPORT_OPTIONS = [
     {
+      id: 'campus_guide',
+      title: 'Academic & Campus Help',
+      desc: 'Questions about course groups, study files, student clubs, or events',
+      escalateToHuman: false,
+      subtopics: [
+        'Course Groups & Files',
+        'Student Clubs & Proposals',
+        'Campus Events Calendar',
+        'Community Guidelines',
+      ],
+      placeholder:
+        'What would you like help with on Almaarefa Network?',
+    },
+    {
+      id: 'account_help',
+      title: 'Account & Access Help',
+      desc: 'Email OTP verification, password reset, major changes, or account mutes',
+      escalateToHuman: false,
+      subtopics: [
+        'Email OTP Not Received',
+        'Password Reset Problem',
+        'Major / Profile Update',
+        'Account Muted or Restricted',
+      ],
+      placeholder:
+        'Tell us what issue you are having with your university account...',
+    },
+    {
       id: 'report_issue',
       title: 'Report a Technical Issue',
       desc: 'Report a bug, display glitch, upload failure, or broken feature',
@@ -154,34 +182,6 @@
       ],
       placeholder:
         'Specify the nature of your problem so our support team can assist you quickly...',
-    },
-    {
-      id: 'account_help',
-      title: 'Account & Access Help',
-      desc: 'Email OTP verification, password reset, major changes, or account mutes',
-      escalateToHuman: false,
-      subtopics: [
-        'Email OTP Not Received',
-        'Password Reset Problem',
-        'Major / Profile Update',
-        'Account Muted or Restricted',
-      ],
-      placeholder:
-        'Tell us what issue you are having with your university account...',
-    },
-    {
-      id: 'campus_guide',
-      title: 'Academic & Campus Help',
-      desc: 'Questions about course groups, study files, student clubs, or events',
-      escalateToHuman: false,
-      subtopics: [
-        'Course Groups & Files',
-        'Student Clubs & Proposals',
-        'Campus Events Calendar',
-        'Community Guidelines',
-      ],
-      placeholder:
-        'What would you like help with on Almaarefa Network?',
     },
   ];
 
@@ -1608,11 +1608,11 @@
         state.view = 'chat';
         state.issueDetails = '';
         renderTriageView();
-        const formatted = `[${opt.title} — ${chosenTopic}]\n${details}`;
-        await sendMessage(formatted);
+        const formatted = `[${tr(opt.title)} — ${tr(chosenTopic)}]\n${details}`;
         if (opt.escalateToHuman) {
           await requestHumanAgent(`${opt.title}: ${chosenTopic}`);
         }
+        await sendMessage(formatted);
         inputEl.focus();
       });
 

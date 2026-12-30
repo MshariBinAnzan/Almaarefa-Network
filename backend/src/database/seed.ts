@@ -1,4 +1,5 @@
 import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { db } from '../config/db.js';
@@ -143,54 +144,117 @@ async function resolveSupabaseSeedUserIds(): Promise<Record<DemoUserSeed['key'],
   return resolved as Record<DemoUserSeed['key'], string>;
 }
 
+const DEFAULT_KB_TITLE = 'Almaarefa Network — Campus Support FAQ';
+
 const DEFAULT_CAMPUS_SUPPORT_FAQ = `# Almaarefa Network — Official Campus Technical Support & Student Guide
 
-## 1. University Email Registration & OTP Verification
-- Almaarefa Network is restricted exclusively to verified Almaarefa University members with an official **@student.um.edu.sa** email address.
-- During registration, select your Student ID and one of the 14 supported Academic Majors, then verify your email using the **6-digit OTP verification code** sent to your university inbox.
-- If your verification code expires or does not arrive, click **Resend OTP code** on the verification screen.
+## 1. About Almaarefa Network / عن منصة شبكة المعرفة
+- Almaarefa Network (شبكة المعرفة) is the official, private digital campus community platform built exclusively for **Almaarefa University (جامعة المعرفة)** students, club leaders, and administrators.
+- Main sections available from the navigation bar include:
+  - **Campus Feed (المنشورات / الصفحة الرئيسية)**: Academic and general campus announcements, posts, comments, likes, and moderation reporting.
+  - **Course Groups (مجموعات المقررات)**: Official semester course communities with live chat and shared study file libraries.
+  - **Student Clubs (الأندية الطلابية)**: Official university clubs with announcements, private Club Chat, protected files, and club creation proposals.
+  - **Events Calendar (تقويم الفعاليات)**: Upcoming university and club events with locations, times, and RSVP tracking.
+  - **Chat & Messages (المحادثات)**: Real-time course group chat and private club chat rooms.
+  - **Notifications (الإشعارات)**: Updates about replies, club requests, events, and moderation actions.
+  - **My Profile & Bookmarks (الملف الشخصي والمحفوظات)**: Academic major, bio, saved posts, language toggle (Arabic/English), and light/dark theme settings.
 
-## 2. Password Reset & Account Recovery
-- Click **Forgot password?** on the Sign In page and enter your **@student.um.edu.sa** email to receive a password recovery link.
+## 2. University Email Registration & OTP Verification / التسجيل ورمز التحقق
+- Almaarefa Network is restricted exclusively to verified Almaarefa University members with an official **@student.um.edu.sa** email address. Personal emails (Gmail, Outlook, etc.) are not accepted.
+- During registration, enter your Student ID (الرقم الجامعي) and select one of the 14 supported Academic Majors (التخصصات الأكاديمية), then verify your email using the **6-digit OTP verification code** sent to your university inbox.
+- If your verification code does not arrive or expires:
+  1. Check your university inbox **Spam / Junk** folder.
+  2. Click **Resend OTP code (إعادة إرسال الرمز)** on the verification screen and wait a minute before checking again.
+  3. Confirm you spelled your **@student.um.edu.sa** address correctly.
+
+## 3. Sign-In & Password Reset / تسجيل الدخول واستعادة كلمة المرور
+- Sign in with your official **@student.um.edu.sa** email address and password.
+- If your account is not yet verified, signing in automatically opens the 6-digit OTP verification step.
+- Click **Forgot password? (نسيت كلمة المرور؟)** on the Sign In page and enter your **@student.um.edu.sa** email to receive a password recovery link.
 - New passwords must be at least **8 characters long** and include both letters and numbers.
+- If you see an invalid email or password error, double-check Caps Lock, verify there are no extra spaces, or reset your password via Forgot password?.
 
-## 3. Official Course Groups & Shared Study Libraries
-- Open **Course Groups** from the main navigation to browse official semester course communities and click **Join Course** to participate in academic discussions and live course chat.
-- Inside a joined course group, students can upload study files, lecture slides, and PDFs (up to **25 MB** per file) under the **Course Files** library.
+## 4. Official Course Groups, Course Chat & Study Files / مجموعات المقررات والملفات
+- Open **Course Groups (مجموعات المقررات)** from the main navigation to browse official semester course communities and click **Join Course (انضمام للمقرر)** to participate in academic discussions and live course chat.
+- Inside a joined course group, students can upload and download study files, lecture slides, and PDFs (up to **25 MB** per file) under the **Course Files (ملفات المقرر)** library.
+- Troubleshooting common group issues (حل مشاكل المجموعات / القروبات):
+  1. Make sure you have clicked **Join Course** first — posting, chatting, and uploading files are only available to enrolled members.
+  2. Check that any uploaded file is **25 MB or smaller**.
+  3. Check if your account has a temporary **Timeout (Mute)** or **Read-Only Posting Restriction**, which lets you view groups but blocks sending new posts or messages.
+  4. If messages, posts, or groups fail to load or appear stuck, refresh the page, check your internet connection, or sign out and sign back in.
+  5. If the issue persists after these steps, share the specific course name, what you tried, and any error message shown so Support can investigate.
 
-## 4. Student Clubs, Private Club Files & Club Proposals
-- Visit **Student Clubs** to follow official campus clubs or submit a membership request.
+## 5. Student Clubs, Private Club Files & Club Proposals / الأندية الطلابية
+- Visit **Student Clubs (الأندية الطلابية)** to follow official campus clubs or submit a membership request.
+- Following a club lets you see its public posts; becoming an active member requires approval from the club leader.
 - Active club members can collaborate in private **Club Chat** rooms and download protected club resources.
-- Students who wish to establish a new official club can submit a **Club Creation Proposal** for review by the Campus Administration.
+- Students who wish to establish a new official club can submit a **Club Creation Proposal (مقترح إنشاء نادٍ)** for review by the Campus Administration.
+- If you cannot access Club Chat or club files, verify that your membership status is **Active** (not pending approval).
 
-## 5. Campus Events Calendar & RSVPs
-- Open **Events Calendar** to view all upcoming university and club events, locations, and times, and click **Going** to RSVP.
+## 6. Campus Events Calendar & RSVPs / تقويم الفعاليات
+- Open **Events Calendar (تقويم الفعاليات)** to view all upcoming university and club events, locations, and times.
+- Click **Going (سأحضر)** to RSVP and track events you plan to attend.
 
-## 6. Community Guidelines, Restrictions & Reinstatement Appeals
-- Students can report inappropriate posts, comments, or chat messages using the **Report** action.
-- Accounts with temporary **Timeouts (Mutes)** or **Read-Only Posting Restrictions** can still view enrolled courses, clubs, and announcements, and can submit an appeal via **Contact Support** or speak with an Administrator here.
+## 7. Profile, Major Changes, Language & Theme / الملف الشخصي واللغة والمظهر
+- Students can update their bio, avatar, and **Academic Major (التخصص الأكاديمي)** from **My Profile (الملف الشخصي)**, subject to the semester cooldown rule for major changes.
+- Switch between **Arabic (العربية)** and **English**, and between **Light / Dark mode**, from the platform header/settings controls.
+- Use **Bookmarks** to save helpful posts and study resources for quick access later.
+- Notification preferences can be reviewed and customized in your account settings.
 
-## 7. Academic Major Changes & Live Technical Support
-- Students can update their Academic Major from **My Profile** subject to the semester cooldown rule.
-- For account-specific technical issues, suspended accounts, or moderation inquiries, click **Talk to a human** to connect directly with a Campus Technical Support Administrator.`;
+## 8. Community Guidelines, Restrictions & Appeals / إرشادات المجتمع والقيود والطعون
+- Students can report inappropriate posts, comments, or chat messages using the **Report (إبلاغ)** action.
+- Accounts with temporary **Timeouts (Mutes / كتم مؤقت)** or **Read-Only Posting Restrictions (تقييد النشر)** can still view enrolled courses, clubs, and announcements, and can reach Technical Support here to ask questions or submit a reinstatement appeal (طعن أو طلب رفع القيد).
+- Only Campus Administrators can manually review moderation decisions, lift active restrictions, or reactivate suspended accounts.
+
+## 9. Technical Troubleshooting & Live Admin Support / حل المشاكل التقنية والدعم المباشر
+- Before escalating a technical issue, try these quick checks:
+  1. Refresh the browser tab (or hard-refresh to clear stale assets).
+  2. Sign out and sign back in to refresh your session token.
+  3. Confirm which page/section you are on (Feed, Course Groups, Clubs, Chat, Events, Profile) and note any exact error message displayed.
+- For account-specific actions that require human authority—such as lifting a posting restriction, reviewing a moderation appeal, unlocking a suspended account, checking private administrative data, or investigating a confirmed bug after basic troubleshooting—click **Talk to a human (التحدث مع مشرف بشري)** or ask to speak with an administrator to connect directly with a Campus Technical Support Administrator.`;
 
 async function ensureDefaultSupportKnowledgeBase(): Promise<void> {
   supportDb.invalidateCache();
-  const existingKb = await db.runAsSystem(() =>
-    db.query<{ count: string }>(
-      `SELECT COUNT(*)::text AS count FROM support_kb_documents`
+  const trimmedFaq = DEFAULT_CAMPUS_SUPPORT_FAQ.trim();
+  const expectedHash = crypto
+    .createHash('sha256')
+    .update(trimmedFaq, 'utf8')
+    .digest('hex');
+
+  const existingDefault = await db.runAsSystem(() =>
+    db.query<{ document_id: string; content_hash: string }>(
+      `SELECT document_id, content_hash
+       FROM support_kb_documents
+       WHERE title = $1 AND created_by IS NULL`,
+      [DEFAULT_KB_TITLE]
     )
   );
-  if (Number(existingKb.rows[0]?.count ?? 0) > 0) {
-    return;
+
+  if (existingDefault.rowCount > 0) {
+    const row = existingDefault.rows[0];
+    if (row.content_hash === expectedHash) {
+      return;
+    }
+    for (const oldRow of existingDefault.rows) {
+      await supportDb.deleteDocument(oldRow.document_id);
+    }
+  } else {
+    const existingKb = await db.runAsSystem(() =>
+      db.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM support_kb_documents`
+      )
+    );
+    if (Number(existingKb.rows[0]?.count ?? 0) > 0) {
+      return;
+    }
   }
 
-  const chunks = chunkText(DEFAULT_CAMPUS_SUPPORT_FAQ, 500, 100);
+  const chunks = chunkText(trimmedFaq, 500, 100);
   if (chunks.length > 0) {
     await supportDb.createDocumentWithChunks({
-      title: 'Almaarefa Network — Campus Support FAQ',
+      title: DEFAULT_KB_TITLE,
       sourceType: 'markdown',
-      rawContent: DEFAULT_CAMPUS_SUPPORT_FAQ,
+      rawContent: trimmedFaq,
       chunkTexts: chunks,
       embeddings: null,
       embeddingModel: 'lexical-bm25',

@@ -20,6 +20,12 @@
       if (window.I18n?.translateSubtree) window.I18n.translateSubtree(container);
     };
 
+    if (state.addCourseGroupModal && D.renderAddCourseGroupModal) {
+      container.innerHTML = D.renderAddCourseGroupModal();
+      finalizeModal();
+      return;
+    }
+
     if (state.reportModal) {
       const rm = state.reportModal;
       const targetLabel =

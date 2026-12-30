@@ -24,9 +24,11 @@ import {
   applyUserSanction,
   reviewAppealSchema,
   reviewClubCreationSchema,
+  reviewCourseGroupRequestSchema,
   updateUserStatusSchema,
   updateUserRoleSchema,
 } from './moderation.shared.js';
+import { resolveDepartmentCodeForCourseCode } from '../academic/course-catalog.js';
 
 export const adminUsersRouter = Router();
 
@@ -572,6 +574,344 @@ adminUsersRouter.patch(
         proposalFileUrl: result.row.proposal_file_url,
         status: result.row.status,
         createdClubId: result.createdClubId,
+        reviewedBy: result.row.reviewed_by,
+        reviewNote: result.row.review_note,
+        submittedAt: new Date(result.row.submitted_at).toISOString(),
+        reviewedAt: new Date(result.row.reviewed_at).toISOString(),
+      });
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// GET /api/v1/admin/course-group-requests
+adminUsersRouter.get(
+  '/course-group-requests',
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { page, limit, offset } = parsePaginationParams(
+        req.query as Record<string, unknown>,
+        20
+      );
+      const status = (req.query.status as string | undefined)
+        ?.trim()
+        .toUpperCase();
+
+      const conditions: string[] = [];
+      const params: unknown[] = [];
+
+      if (status && status !== 'ALL') {
+        params.push(status);
+        conditions.push(`cr.status = $${params.length}`);
+      }
+
+      const whereSql =
+        conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
+
+      const countRes = await db.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM course_group_requests cr ${whereSql}`,
+        params
+      );
+      const totalCount = Number(countRes.rows[0]?.count ?? 0);
+
+      const limitIdx = params.length + 1;
+      const offsetIdx = params.length + 2;
+
+      const listRes = await db.query<{
+        request_id: string;
+        requested_by: string;
+        course_code: string;
+        normalized_course_code: string;
+        course_name: string;
+        is_custom_course: boolean;
+        description: string | null;
+        status: string;
+        reviewed_by: string | null;
+        review_note: string | null;
+        created_group_id: string | null;
+        submitted_at: Date | string;
+        reviewed_at: Date | string | null;
+        full_name: string;
+        username: string;
+        university_email: string;
+      }>(
+        `SELECT cr.request_id, cr.requested_by, cr.course_code,
+                cr.normalized_course_code, cr.course_name, cr.is_custom_course,
+                cr.description, cr.status, cr.reviewed_by, cr.review_note,
+                cr.created_group_id, cr.submitted_at, cr.reviewed_at,
+                p.full_name, p.username, u.university_email
+         FROM course_group_requests cr
+         INNER JOIN users u ON u.user_id = cr.requested_by
+         INNER JOIN profiles p ON p.user_id = cr.requested_by
+         ${whereSql}
+         ORDER BY CASE WHEN cr.status = 'PENDING' THEN 0 ELSE 1 END ASC, cr.submitted_at DESC
+         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+        [...params, limit, offset]
+      );
+
+      const items = listRes.rows.map((r) => ({
+        requestId: r.request_id,
+        requestedBy: r.requested_by,
+        requester: {
+          userId: r.requested_by,
+          fullName: r.full_name,
+          username: r.username,
+          universityEmail: r.university_email,
+        },
+        courseCode: r.course_code,
+        normalizedCourseCode: r.normalized_course_code,
+        courseName: r.course_name,
+        isCustomCourse: Boolean(r.is_custom_course),
+        description: r.description,
+        status: r.status,
+        reviewedBy: r.reviewed_by,
+        reviewNote: r.review_note,
+        createdGroupId: r.created_group_id,
+        submittedAt: new Date(r.submitted_at).toISOString(),
+        reviewedAt: r.reviewed_at
+          ? new Date(r.reviewed_at).toISOString()
+          : null,
+      }));
+
+      return sendPaginated(res, items, page, limit, totalCount);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+// PATCH /api/v1/admin/course-group-requests/:requestId
+adminUsersRouter.patch(
+  '/course-group-requests/:requestId',
+  validate({ body: reviewCourseGroupRequestSchema }),
+  async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const { requestId } = req.params;
+      const { status, reviewNote, departmentId, semester, academicYear } =
+        req.body;
+      const adminId = req.user!.userId;
+
+      const reqCheck = await db.query<{
+        request_id: string;
+        requested_by: string;
+        course_code: string;
+        normalized_course_code: string;
+        course_name: string;
+        is_custom_course: boolean;
+        description: string | null;
+        status: string;
+      }>(
+        `SELECT request_id, requested_by, course_code, normalized_course_code,
+                course_name, is_custom_course, description, status
+         FROM course_group_requests
+         WHERE request_id = $1`,
+        [requestId]
+      );
+
+      if (reqCheck.rowCount === 0) {
+        throw new NotFoundError('Course group request not found.');
+      }
+
+      const cgReq = reqCheck.rows[0];
+      if (cgReq.status !== 'PENDING') {
+        throw new ConflictError(
+          'Course group request has already been reviewed.'
+        );
+      }
+
+      if (status === 'APPROVED') {
+        const dupGroup = await db.query<{
+          group_id: string;
+          course_code: string;
+          course_name: string;
+        }>(
+          `SELECT cg.group_id, c.course_code, c.course_name
+           FROM class_group cg
+           INNER JOIN courses c ON c.course_id = cg.course_id
+           WHERE REGEXP_REPLACE(UPPER(c.course_code), '[^A-Z0-9]', '', 'g') = $1
+           LIMIT 1`,
+          [cgReq.normalized_course_code]
+        );
+        if (dupGroup.rowCount > 0) {
+          throw new ConflictError(
+            `The course group "${dupGroup.rows[0].course_code} - ${dupGroup.rows[0].course_name}" is already in the system.`,
+            [
+              {
+                field: 'courseCode',
+                issue: 'This course group already exists on the platform.',
+              },
+            ],
+            'COURSE_GROUP_ALREADY_EXISTS'
+          );
+        }
+      }
+
+      const result = await db.withTransaction(async (tx) => {
+        let createdGroupId: string | null = null;
+
+        if (status === 'APPROVED') {
+          let courseId: string;
+          const existingCourse = await tx.query<{ course_id: string }>(
+            `SELECT course_id
+             FROM courses
+             WHERE REGEXP_REPLACE(UPPER(course_code), '[^A-Z0-9]', '', 'g') = $1
+             LIMIT 1`,
+            [cgReq.normalized_course_code]
+          );
+
+          if (existingCourse.rowCount > 0) {
+            courseId = existingCourse.rows[0].course_id;
+          } else {
+            let resolvedDeptId: string | null = null;
+            if (departmentId) {
+              const deptRes = await tx.query<{ department_id: string }>(
+                'SELECT department_id FROM departments WHERE department_id = $1',
+                [departmentId]
+              );
+              resolvedDeptId = deptRes.rows[0]?.department_id ?? null;
+            }
+            if (!resolvedDeptId) {
+              const deptCode = resolveDepartmentCodeForCourseCode(
+                cgReq.course_code
+              );
+              const mappedDept = await tx.query<{ department_id: string }>(
+                'SELECT department_id FROM departments WHERE UPPER(code) = UPPER($1) LIMIT 1',
+                [deptCode]
+              );
+              resolvedDeptId = mappedDept.rows[0]?.department_id ?? null;
+            }
+            if (!resolvedDeptId) {
+              const fallbackDept = await tx.query<{ department_id: string }>(
+                'SELECT department_id FROM departments ORDER BY name ASC LIMIT 1'
+              );
+              resolvedDeptId = fallbackDept.rows[0]?.department_id ?? null;
+            }
+            if (!resolvedDeptId) {
+              throw new ValidationError(
+                'No academic department is available to assign this course.'
+              );
+            }
+
+            const courseInsert = await tx.query<{ course_id: string }>(
+              `INSERT INTO courses (department_id, course_code, course_name, credit_hours)
+               VALUES ($1, $2, $3, 3)
+               RETURNING course_id`,
+              [resolvedDeptId, cgReq.course_code, cgReq.course_name]
+            );
+            courseId = courseInsert.rows[0].course_id;
+          }
+
+          const now = new Date();
+          const groupYear = academicYear ?? now.getFullYear();
+          const groupSemester = semester || (now.getMonth() >= 6 ? 'Fall' : 'Spring');
+          const groupTitle = `${cgReq.course_code} - ${cgReq.course_name}`;
+          const groupDesc =
+            cgReq.description ||
+            `Official course community for ${groupTitle}. Share lecture notes, study files, and discussions.`;
+
+          const groupInsert = await tx.query<{ group_id: string }>(
+            `INSERT INTO class_group (
+               course_id, created_by, title, semester, academic_year, description, status
+             )
+             VALUES ($1, $2, $3, $4, $5, $6, 'ACTIVE')
+             RETURNING group_id`,
+            [
+              courseId,
+              adminId,
+              groupTitle,
+              groupSemester,
+              groupYear,
+              groupDesc,
+            ]
+          );
+          createdGroupId = groupInsert.rows[0].group_id;
+
+          await tx.query(
+            `INSERT INTO class_group_members (group_id, user_id, member_role)
+             VALUES ($1, $2, 'MEMBER')
+             ON CONFLICT (group_id, user_id) DO NOTHING`,
+            [createdGroupId, cgReq.requested_by]
+          );
+        }
+
+        const upd = await tx.query<{
+          request_id: string;
+          requested_by: string;
+          course_code: string;
+          normalized_course_code: string;
+          course_name: string;
+          is_custom_course: boolean;
+          description: string | null;
+          status: string;
+          reviewed_by: string | null;
+          review_note: string | null;
+          created_group_id: string | null;
+          submitted_at: Date | string;
+          reviewed_at: Date | string;
+        }>(
+          `UPDATE course_group_requests
+           SET status = $2,
+               reviewed_by = $3,
+               review_note = $4,
+               created_group_id = $5,
+               reviewed_at = CURRENT_TIMESTAMP
+           WHERE request_id = $1
+           RETURNING request_id, requested_by, course_code, normalized_course_code,
+                     course_name, is_custom_course, description, status,
+                     reviewed_by, review_note, created_group_id, submitted_at, reviewed_at`,
+          [requestId, status, adminId, reviewNote ?? null, createdGroupId]
+        );
+
+        await tx.query(
+          `INSERT INTO admin_audit_logs (admin_id, action_type, target_type, target_id, action_details)
+           VALUES ($1, $2, 'COURSE_GROUP_REQUEST', $3, $4)`,
+          [
+            adminId,
+            `COURSE_GROUP_REQUEST_${status}`,
+            requestId,
+            JSON.stringify({
+              courseCode: cgReq.course_code,
+              courseName: cgReq.course_name,
+              isCustomCourse: cgReq.is_custom_course,
+              createdGroupId,
+              reviewNote: reviewNote ?? null,
+            }),
+          ]
+        );
+
+        await notificationsService.createNotification(
+          {
+            userId: cgReq.requested_by,
+            type: 'COURSE_GROUP_REQUEST_UPDATE',
+            title:
+              status === 'APPROVED'
+                ? `Course Group Approved: ${cgReq.course_code}`
+                : `Course Group Request Update: ${cgReq.course_code}`,
+            message:
+              status === 'APPROVED'
+                ? `Your request for "${cgReq.course_code} - ${cgReq.course_name}" was approved! The group is now live and you have been enrolled.`
+                : `Your request for "${cgReq.course_code} - ${cgReq.course_name}" was not approved.${reviewNote ? ` Note: ${reviewNote}` : ''}`,
+            referenceType:
+              status === 'APPROVED' ? 'CLASS_GROUP' : 'COURSE_GROUP_REQUEST',
+            referenceId: createdGroupId ?? requestId,
+          },
+          tx
+        );
+
+        return { row: upd.rows[0], createdGroupId };
+      });
+
+      return sendSuccess(res, {
+        requestId: result.row.request_id,
+        requestedBy: result.row.requested_by,
+        courseCode: result.row.course_code,
+        normalizedCourseCode: result.row.normalized_course_code,
+        courseName: result.row.course_name,
+        isCustomCourse: Boolean(result.row.is_custom_course),
+        description: result.row.description,
+        status: result.row.status,
+        createdGroupId: result.createdGroupId,
         reviewedBy: result.row.reviewed_by,
         reviewNote: result.row.review_note,
         submittedAt: new Date(result.row.submitted_at).toISOString(),

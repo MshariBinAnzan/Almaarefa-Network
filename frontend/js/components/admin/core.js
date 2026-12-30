@@ -143,6 +143,10 @@
       departments: [],
       courses: [],
       classGroups: [],
+      courseRequestsStatus: 'PENDING',
+      courseRequests: [],
+      courseRequestsLoading: false,
+      courseRequestNotes: {},
       submitting: false,
     },
 
@@ -677,6 +681,7 @@
       Number(stats?.pendingChatReports || 0) +
       Number(stats?.pendingAppealsCount || 0) +
       Number(stats?.pendingClubRequests || 0) +
+      Number(stats?.pendingCourseGroupRequests || 0) +
       Number(stats?.waitingSupportCount || 0)
     );
   }
@@ -952,7 +957,7 @@
             id: 'academics',
             label: 'Academics',
             icon: 'graduation-cap',
-            count: null,
+            count: s.pendingCourseGroupRequests ?? null,
           },
           {
             id: 'data_logs',
@@ -1170,7 +1175,11 @@
                 </button>
                 <button type="button" data-admin-tab="academics" class="p-3 rounded-xl border border-line bg-surface-2 hover:bg-brand-50 hover:border-brand-300 text-start cursor-pointer transition-colors">
                   <div class="text-xs font-bold text-slate-900">Academics Setup</div>
-                  <div class="text-[11px] text-slate-500 mt-0.5">Departments, courses &amp; groups</div>
+                  <div class="text-[11px] text-slate-500 mt-0.5">${
+                    (s.pendingCourseGroupRequests ?? 0) > 0
+                      ? `${s.pendingCourseGroupRequests} pending group request(s)`
+                      : 'Departments, courses & groups'
+                  }</div>
                 </button>
                 <button type="button" data-admin-tab="data_logs" class="p-3 rounded-xl border border-line bg-surface-2 hover:bg-brand-50 hover:border-brand-300 text-start cursor-pointer transition-colors">
                   <div class="text-xs font-bold text-slate-900">Analytics &amp; Logs</div>
@@ -1198,7 +1207,7 @@
       { id: 'users', label: 'Users', count: null },
       { id: 'watchlist', label: 'Watchlist', count: s.activeWatchlistRulesCount },
       { id: 'data_logs', label: 'Data & Logs', count: null },
-      { id: 'academics', label: 'Academics', count: null },
+      { id: 'academics', label: 'Academics', count: s.pendingCourseGroupRequests ?? null },
       { id: 'support', label: 'AI Technical Support', count: s.waitingSupportCount },
     ];
 
